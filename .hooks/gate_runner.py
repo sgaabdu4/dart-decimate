@@ -23,7 +23,7 @@ from ci_jobs import (
     add_language_filters,
     add_scope_options,
     add_shard_option,
-    add_walls_command,
+    add_text_commands,
     language_filter,
     language_groups,
 )
@@ -34,12 +34,8 @@ from dart_boundaries import (
 )
 from debt import OUTPUTS, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
-from gate_config import (
-    Gate,
-    Group,
-    Report,
-    nonproduction_source,
-)
+from forge import is_ci_env
+from gate_config import Gate, Group, Report, nonproduction_source
 from generated_marks import generated_sources
 from project_files import keeping, stop_keeping
 from project_setup import package_script_arguments as test_arguments
@@ -74,6 +70,9 @@ SUITE_FILTERS = {
     "--changed --onlyChanged --findRelatedTests --related --onlyFailures "
     "--shard --project --selectProjects",
     "dart": "--name --plain-name --tags --exclude-tags --total-shards --shard-index",
+    "deno": "--filter --ignore --changed --related --shard --retry "
+    "--permit-no-files --no-check --no-lock --no-config --no-run --fail-fast "
+    "-c --config --lock --lock-write --import-map --doc-only",
 }
 
 
@@ -88,6 +87,10 @@ def validate_typing(
         validate_pyrefly(directory, ROOT)
     elif language == "dart":
         validate_dart_typing(directory, sources, None, children, copies)
+    elif language == "deno":
+        from deno_setup import validate_deno_config
+
+        validate_deno_config(directory, ROOT, children)
 
 
 def reject_test_filters(
@@ -108,6 +111,8 @@ def reject_test_filters(
                 break
     elif language == "javascript":
         short_flags = ("-t", "-g", "-f")
+    elif language == "deno":
+        short_flags = ()
     long_flags = SUITE_FILTERS.get(language or "", SUITE_FILTERS["dart"]).split()
     for argument in arguments:
         if (
@@ -118,10 +123,18 @@ def reject_test_filters(
             raise ValueError(
                 f"Focused test selection is not allowed in the full-suite gate: {argument}"
             )
+    if language == "deno":
+        from deno_setup import reject_deno_test_targets
+
+        reject_deno_test_targets(command, arguments)
 
 
 def production_files(
-    directory: Path, group: Group, *, include_tests: bool = False
+    directory: Path,
+    group: Group,
+    *,
+    include_tests: bool = False,
+    groups: list[Group] | None = None,
 ) -> set[Path]:
     language, sources = group.get("language"), group.get("sources")
     if language not in SOURCE_SUFFIXES or not isinstance(sources, list) or not sources:
@@ -150,6 +163,11 @@ def production_files(
                         f"Production source points outside its package: {file}"
                     )
                 files.add(resolved)
+    from deno_setup import without_child_packages
+
+    files = without_child_packages(
+        ROOT, directory, group, every_group(groups), files, include_tests=include_tests
+    )
     excluded = generated_sources(
         directory,
         [] if include_tests else [str(file.relative_to(directory)) for file in files],
@@ -170,16 +188,18 @@ def every_group(groups: list[Group] | None) -> list[Group]:
 def prepare_command(
     group: Group, gate: Gate, timeout: float, groups: list[Group] | None = None
 ) -> list[str]:
+    from deno_setup import prepare_deno_command
+    from hot_paths import semgrep_options
     from reports import osv_lockfiles
     from shellcheck_rc import ignoring_settings
 
-    command = osv_lockfiles(
-        managed_command(gate["command"], ROOT / group["path"]), ROOT / group["path"]
-    )
+    directory = ROOT / group["path"]
+    command = osv_lockfiles(managed_command(gate["command"], directory), directory)
     if not command:
         return []
-    from hot_paths import semgrep_options
-
+    command = prepare_deno_command(
+        directory, command, gate.get("role"), group, every_group(groups)
+    )
     command = ignoring_settings(
         without_fixes(semgrep_options(ROOT, group, gate, command))
     )
@@ -187,7 +207,8 @@ def prepare_command(
         from project_setup import javascript_files
 
         files = javascript_files(
-            ROOT / group["path"], biome_children(ROOT, group, gate, groups or [])
+            ROOT / group["path"],
+            biome_children(ROOT, group, gate, groups or [], every_group(groups)),
         )
         if not files:
             return []
@@ -236,7 +257,7 @@ def prepare_command(
             ]
         elif language == "javascript":
             next_route_types(directory, timeout)
-            expected = production_files(directory, group)
+            expected = production_files(directory, group, groups=groups)
             validate_typescript(ROOT, command, directory, expected, timeout)
     validate_dart_boundaries(command, ROOT / group["path"], timeout)
     require_import_contract(ROOT / group["path"], group, gate)
@@ -250,6 +271,7 @@ def prepare_reports(
     tests: bool,
     scanner: str | None,
     command: list[str],
+    groups: list[Group] | None = None,
 ) -> tuple[Path, Path | None, Path, set[Path]]:
     coverage_path = None
     expected_sources = set()
@@ -268,7 +290,7 @@ def prepare_reports(
     report_path = paths[0]
     if tests:
         coverage_path = paths[1]
-        expected_sources = production_files(directory, group)
+        expected_sources = production_files(directory, group, groups=groups)
         reject_test_filters(command, directory, group["language"])
     elif scanner == "import-linter" and any(
         argument.split("=", 1)[0] == "--contract" for argument in command
@@ -502,7 +524,7 @@ def run_limited_gate(
         scanner = gate_scanner(group, gate, kind if kind in SCANNERS else None)
         if tests or scanner:
             report_path, coverage_path, directory, expected_sources = prepare_reports(
-                group, report, kind, tests, scanner, command
+                group, report, kind, tests, scanner, command, groups
             )
         command = leave_out_copies(
             ROOT,
@@ -610,7 +632,7 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
 
     if base is None:
         return False
-    if os.environ.get("GITHUB_ACTIONS") == "true":
+    if is_ci_env():
         from ci_usage import reused_pull_request
 
         if head := reused_pull_request(ROOT, base):
@@ -620,7 +642,7 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
                 flush=True,
             )
             return True
-    return check_scaffold_update(ROOT, base, sources=not quick)
+    return check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
 
 
 def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool | None:
@@ -642,7 +664,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
 
 
 def merging_in_workflow(shard: str | None) -> bool:
-    return shard == "merge" and os.environ.get("GITHUB_ACTIONS") == "true"
+    return shard == "merge" and is_ci_env()
 
 
 @keeping("references", "listings")
@@ -657,6 +679,7 @@ def check(
     quick: bool = False,
     languages: LanguageFilter = NO_LANGUAGES,
     shard: str | None = None,
+    static: bool = False,
 ) -> int:
     import plans
     from ci_setup import push_base, require_ci_base
@@ -702,7 +725,9 @@ def check(
             dependents=dependents,
             workflow_checked=merging_in_workflow(shard),
         )
-        groups = quick_groups(language_groups(every, languages), quick, installed)
+        groups = quick_groups(
+            language_groups(every, languages), quick, installed, static
+        )
         if shard:
             from shards import shard_groups
 
@@ -716,7 +741,7 @@ def check(
 
         if verify_plan:
             plan_stage = change_size.judged_stage(ROOT, base, plan_stage)
-        validate_rules(ROOT, base, shard != "merge", full=not quick)
+        validate_rules(ROOT, base, shard != "merge", full=not quick, stage=plan_stage)
         plans.validate_records(ROOT, base)
         before_gates(groups, quick, base)
         stop_keeping("listings")
@@ -778,35 +803,9 @@ def pre_push() -> int:
 
 
 def deliver(args: "Namespace") -> int:
-    if args.command == "adopt":
-        return adopt()
-    if args.command == "ci-usage":
-        from ci_usage import ci_usage
+    from deliver import deliver as run_command
 
-        return ci_usage(ROOT, args.repo, args.days, args.runs)
-    if args.command == "hot-paths":
-        from hot_paths import scan_all
-
-        return scan_all(ROOT, paths=args.paths)
-    if args.command == "text-walls":
-        from text_walls import walls_command
-
-        return walls_command(ROOT, args.paths, args.stdin)
-    if args.command == "pr-text":
-        from pr_text import pr_text_command
-
-        return pr_text_command(ROOT, args.pr)
-    if args.command == "gap-issue":
-        from gap_issue import file_gap
-
-        return file_gap(ROOT, args.text)
-    if args.command == "challenge":
-        from challenge import challenge
-
-        return challenge(ROOT, args.base, args.host)
-    from ship_actions import run
-
-    return run(ROOT, args.plan, args.pr, args.stage, args.worktree, args.merge_method)
+    return run_command(ROOT, args, adopt)
 
 
 def adopt() -> int:
@@ -848,9 +847,10 @@ def check_command(args: "Namespace") -> int:
         plan_stage=args.plan_stage,
         dependents=not args.without_dependents,
         related_tests=args.related_tests,
-        quick=args.quick,
+        quick=args.quick or args.static,
         languages=language_filter(args),
         shard=args.shard,
+        static=args.static,
     )
 
 
@@ -894,7 +894,7 @@ def main() -> int:
         "hot-paths",
         help="List known slow patterns in the named files, else the whole repository",
     ).add_argument("paths", nargs="*")
-    add_walls_command(commands.add_parser)
+    add_text_commands(commands.add_parser)
     add_browser_command(commands.add_parser)
     mutating = commands.add_parser(
         "mutation",
@@ -973,6 +973,7 @@ def main() -> int:
         "hot-paths",
         "pr-text",
         "text-walls",
+        "ui-library",
     }:
         return deliver(args)
     from agent_hooks import handle_event

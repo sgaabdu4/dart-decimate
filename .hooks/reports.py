@@ -24,13 +24,14 @@ from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
 from fallow_report import reads_coverage, sdk_binaries, validate_fallow, write_istanbul
 from gate_config import Gate, Group, JsonObject
-from gate_schedule import QUICK_ROLES
+from gate_schedule import QUICK_ROLES, STATIC_ROLES
 from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
 from react_report import incomplete_reason
 from scan_findings import (
     dart_performance_findings,
     decimate_findings,
+    deno_audit_findings,
     import_linter_findings,
     jscpd_findings,
     semgrep_findings,
@@ -75,11 +76,16 @@ def emit_dart_test_failure(
 
 
 def quick_groups(
-    groups: list[Group], quick: bool = True, installed: frozenset[str] = frozenset()
+    groups: list[Group],
+    quick: bool = True,
+    installed: frozenset[str] = frozenset(),
+    static: bool = False,
 ) -> list[Group]:
     if not quick:
         return groups
     from process_group import INSTALL_ROLES, install_key
+
+    roles = STATIC_ROLES if static else QUICK_ROLES
 
     return [
         {
@@ -87,7 +93,7 @@ def quick_groups(
             "checks": [
                 gate
                 for gate in group["checks"]
-                if gate.get("role") in QUICK_ROLES
+                if gate.get("role") in roles
                 or (
                     gate.get("role") in INSTALL_ROLES
                     and install_key(group) not in installed
@@ -635,10 +641,20 @@ def validate_dart_decimate(path: Path) -> None:
         raise ValueError("Dart Decimate report is incomplete or malformed") from error
 
 
+JSCPD_SCRIPT_FORMATS = frozenset({"typescript", "javascript", "tsx", "jsx"})
+
+
+def jscpd_supported_formats(formats: object) -> bool:
+    if not isinstance(formats, dict) or not formats:
+        return False
+    keys = set(formats)
+    return keys in ({"python"}, {"swift"}) or keys <= JSCPD_SCRIPT_FORMATS
+
+
 def jscpd_scanned(path: Path) -> bool:
     try:
         formats = json.loads(path.read_text())["statistics"]["formats"]
-        return set(formats) in ({"python"}, {"swift"}) and all(
+        return jscpd_supported_formats(formats) and all(
             type(summary["sources"]) is int and summary["sources"] > 0
             for summary in formats.values()
         )
@@ -663,10 +679,12 @@ def validate_jscpd(path: Path, below_minimum: Callable[[], bool] | None = None) 
                 "jscpd: every file is below jscpd's --min-tokens, so no clone can exist"
             )
             return
-        if not isinstance(formats, dict) or set(formats) not in ({"python"}, {"swift"}):
-            raise ValueError("jscpd report requires Python or Swift analysis")
-        analysed = next(iter(formats.values()))
-        for summary in (analysed, total):
+        if not jscpd_supported_formats(formats):
+            raise ValueError(
+                "jscpd report requires Python or Swift or JavaScript/TypeScript analysis"
+            )
+        summaries = list(formats.values())
+        for summary in (*summaries, total):
             for key in (
                 "clones",
                 "duplicatedLines",
@@ -679,10 +697,17 @@ def validate_jscpd(path: Path, below_minimum: Callable[[], bool] | None = None) 
                 value = summary[key]
                 if type(value) not in (int, float) or value != 0:
                     raise ValueError("jscpd reports duplication or invalid counts")
-            for key in ("sources", "lines", "tokens"):
-                value = summary[key]
-                if type(value) is not int or value <= 0 or value != analysed[key]:
-                    raise ValueError("jscpd analysis scope is empty or inconsistent")
+        for key in ("sources", "lines", "tokens"):
+            value = total[key]
+            if (
+                type(value) is not int
+                or value <= 0
+                or any(
+                    type(item[key]) is not int or item[key] <= 0 for item in summaries
+                )
+                or value != sum(item[key] for item in summaries)
+            ):
+                raise ValueError("jscpd analysis scope is empty or inconsistent")
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("jscpd report is incomplete or malformed") from error
 
@@ -701,8 +726,8 @@ def osv_lockfiles(command: list[str], directory: Path) -> list[str]:
 
 
 def jscpd_below_minimum(command: list[str], directory: Path, timeout: float) -> bool:
-    """An empty jscpd scope is real only if the smallest --min-tokens still scans nothing."""
-    options = {"--min-tokens", "-k", "--output", "-o"}
+    """An empty jscpd scope is real only if the smallest token and line limits still scan nothing."""
+    options = {"--min-tokens", "-k", "--min-lines", "-l", "--output", "-o"}
     rescan = [
         argument
         for index, argument in enumerate(command)
@@ -711,7 +736,7 @@ def jscpd_below_minimum(command: list[str], directory: Path, timeout: float) -> 
     ]
     with tempfile.TemporaryDirectory(prefix="hard-eng-jscpd-") as output:
         subprocess.run(
-            [*rescan, "--min-tokens", "1", "--output", output],
+            [*rescan, "--min-tokens", "1", "--min-lines", "1", "--output", output],
             cwd=directory,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -742,6 +767,8 @@ def validate_scanner_report(
         validate_fallow(path, sdk_binaries(directory), directory)
     elif scanner == "semgrep":
         validate_semgrep(path, directory)
+    elif scanner == "deno-audit":
+        validate_deno_audit(path, directory)
     else:
         SCANNERS[scanner](path)
 
@@ -893,6 +920,12 @@ def validate_lighthouse(path: Path) -> None:
         )
 
 
+def validate_deno_audit(path: Path, directory: Path | None = None) -> None:
+    from deno_setup import validate_deno_audit as validate
+
+    validate(path, directory)
+
+
 SCANNERS = {
     "lighthouse-ci": validate_lighthouse,
     "performance-junit": validate_performance_junit,
@@ -905,6 +938,7 @@ SCANNERS = {
     "fallow": validate_fallow,
     "osv": validate_osv,
     "osv-image": validate_osv_image,
+    "deno-audit": validate_deno_audit,
     "semgrep": validate_semgrep,
     "gitleaks": validate_gitleaks,
     "jscpd": validate_jscpd,
@@ -920,5 +954,6 @@ FINDING_READERS = {
     "jscpd": jscpd_findings,
     "import-linter": import_linter_findings,
     "performance-dart": dart_performance_findings,
+    "deno-audit": deno_audit_findings,
 }
 SCANNER_LOGS = {"deptry": validate_deptry_log, "trivy": validate_trivy_log}

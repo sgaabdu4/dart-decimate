@@ -138,3 +138,13 @@ def import_linter_findings(path: Path) -> list[str]:
 def dart_performance_findings(path: Path) -> list[str]:
     summary = failure_summary(path)
     return [summary] if summary else []
+
+
+def deno_audit_findings(path: Path) -> list[str]:
+    try:
+        lines = [line.strip() for line in path.read_text().splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return []
+    if any("no known vulnerabilities found" in line.lower() for line in lines):
+        return []
+    return lines[:20]

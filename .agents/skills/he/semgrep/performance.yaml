@@ -9740,8 +9740,10 @@ rules:
       include: ["*.sql", "*.prisma"]
       exclude: *excluded
     patterns:
-      - pattern-regex: (?im)^(?:[^'"\n/-]|'[^'\n]*'|"[^"\n]*"|-(?!-)|/(?!/))*?(?:(?<!::)\bjsonb?\b|->>|#>>)
+      - pattern-regex: (?im)^(?:[^*\n]*\*/)?(?:(?>/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\*/)|(?>(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(\s*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:(?:\s|/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\*/)*\)|(?:\s|/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\*/)*(?:->|->>|#>|#>>)(?:\s|/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\*/)*(?:'[^'\n]*'|\d+))*)|(?!(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b)))(?:[^'"\n/-]|'[^'\n]*'|"[^"\n]*"|-(?!-)|/(?![/*])))*?\K(?:(?<!::)\bjsonb?\b|->>|#>>)(?!(?:[^/\n]|/(?!\*))*\*/)
       - pattern-not-regex: (?s)/\*.*?\*/
+      - pattern-not-regex: (?is)(?:(?:"auth"|\bauth)(?:\s|/\*.*?\*/|--[^\n]*\n)*\.(?:\s|/\*.*?\*/|--[^\n]*\n)*(?:"jwt"|jwt\b)(?:\s|/\*.*?\*/|--[^\n]*\n)*\((?:\s|/\*.*?\*/|--[^\n]*\n)*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:(?:\s|/\*.*?\*/|--[^\n]*\n)*\)|(?:\s|/\*.*?\*/|--[^\n]*\n)*(?:->|->>|#>|#>>)(?:\s|/\*.*?\*/|--[^\n]*\n)*(?:'[^']*'|\d+))+
+      - pattern-not-regex: (?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b[^;$]*?\bRETURNS\s+jsonb?\b
   - id: json-column-python
     languages: [python]
     options:

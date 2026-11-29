@@ -331,15 +331,9 @@ CODEX_MERGE_RULE = "".join(
 
 
 def codex_rule_change(root: Path) -> dict[str, str]:
-    rules = root / CODEX_RULES_FILE
-    if (
-        not rules.is_symlink()
-        and rules.is_file()
-        and rules.resolve() == root.resolve() / CODEX_RULES_FILE
-        and rules.read_text() == CODEX_MERGE_RULE
-    ):
-        return {}
-    return {CODEX_RULES_FILE: CODEX_MERGE_RULE}
+    from gitlab_merge import codex_rule_change as _codex_rule_change
+
+    return _codex_rule_change(root, CODEX_RULES_FILE, CODEX_MERGE_RULE)
 
 
 HOOK_FILES = {
@@ -619,13 +613,22 @@ def completion_notice(agent: str | None, output: str) -> JsonObject:
 
 
 def integrated_services(root: Path) -> list[str]:
+    import supabase_setup as sb
+    from forge import detect_forge
+    from source_scan import JAVASCRIPT
+
     patterns = {
         "Sentry": r"(?:from\s+['\"]@sentry/|require\(['\"]@sentry/|import\s+sentry_sdk|from\s+sentry_sdk\b|package:sentry(?:_flutter)?/)",
         "Appwrite": r"(?:from\s+['\"](?:node-)?appwrite['\"]|require\(['\"](?:node-)?appwrite['\"]|from\s+appwrite\b|import\s+appwrite\b|package:(?:dart_)?appwrite/)",
         "Dart": r"\b(?:import|export)\s+['\"](?:dart:|package:)",
     }
+    suffixes = {".py", ".dart", *JAVASCRIPT}
+    files = repository_files(root)
+    scopes = sb.supabase_deno_alias_scopes(root, files)
     found = {"Trello"} if (root / "trello.json").is_file() else set()
-    for path in repository_files(root):
+    if detect_forge(root) == "gitlab":
+        found.add("GitLab")
+    for path in files:
         relative = path.relative_to(root)
         if nonproduction_source(relative) or {".agents", ".claude", ".hooks"} & set(
             relative.parts
@@ -635,20 +638,15 @@ def integrated_services(root: Path) -> list[str]:
             found.add("Dart")
         if path.name in {"appwrite.json", "appwrite.config.json"}:
             found.add("Appwrite")
-        if path.suffix in {
-            ".py",
-            ".js",
-            ".jsx",
-            ".ts",
-            ".tsx",
-            ".dart",
-            ".mjs",
-            ".cjs",
-        }:
+        if sb.is_supabase_config(relative):
+            found.add("Supabase")
+        if path.suffix in suffixes:
             source = path.read_text(errors="replace")
             found.update(
                 name for name, pattern in patterns.items() if re.search(pattern, source)
             )
+            if sb.uses_supabase(source, path.suffix, sb.deno_aliases_for(path, scopes)):
+                found.add("Supabase")
     return sorted(found)
 
 
@@ -972,7 +970,9 @@ def handle_event(root: Path, event: str, agent: str) -> int:
         elif agent == "agy" and payload.get("parentConversationId"):
             output = {"injectSteps": []}
         else:
-            message = session_context(root, payload)
+            from models import session_note
+
+            message = session_context(root, payload) + session_note(root, agent)
             # Codex loads AGENTS.override.md natively; Claude and Antigravity load AGENTS.md.
             if agent in {"claude", "agy"} and (root / "AGENTS.override.md").is_file():
                 message += "\nProject rules also in AGENTS.override.md → read it now + follow it."

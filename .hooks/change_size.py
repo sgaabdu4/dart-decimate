@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from dependency_graph import owner_language
 from gate_config import SOURCE_FILE, Group, changed_files, parse_config
+from plan_tests import acceptance_rows, acceptance_span, repo_paths
 from plans import (
     SMALL_SIZE,
     _git_output,
@@ -41,13 +42,27 @@ PROTECTED_NAMES = {
     "schema.prisma",
     "appwrite.json",
     "appwrite.config.json",
+    "deno.json",
+    "deno.jsonc",
+    "deno.lock",
+    ".gitlab-ci.yml",
 }
-PROTECTED_DIRECTORIES = {".github", ".hooks", ".agents", ".claude", "migrations"}
+PROTECTED_DIRECTORIES = {
+    ".github",
+    ".gitlab",
+    ".hooks",
+    ".agents",
+    ".claude",
+    "migrations",
+}
 
 
 def _is_protected(path: PurePosixPath) -> bool:
+    from supabase_setup import is_supabase_config
+
     return (
         path.name in PROTECTED_NAMES
+        or is_supabase_config(path)
         or (path.name.startswith("requirements") and path.suffix == ".txt")
         or path.name.startswith("bun.lock")
         or path.suffix == ".sql"
@@ -168,6 +183,21 @@ def update_only(root: Path, base: str, changed: set[str]) -> bool:
     if _git_output(root, "status", "--porcelain"):
         return False
     return not changed - update_written(root, base, changed, found)
+
+
+def update_needs_no_plan(
+    root: Path, base: str | None, changed: set[str], explicit_stage: bool
+) -> bool:
+    """Say so and return True when only files that a verified Hard Eng update wrote changed and no stage was asked for."""
+    if (
+        base is None
+        or explicit_stage
+        or not changed
+        or not update_only(root, base, changed)
+    ):
+        return False
+    print("Plan: only files the verified Hard Eng update wrote; no plan needed.")
+    return True
 
 
 def _verdict(
@@ -346,20 +376,50 @@ def moved_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
     return moved
 
 
-ACCEPTANCE_HEADING = re.compile(r"(?m)^## Acceptance \+ steps\s*$")
-NEXT_HEADING = re.compile(r"(?m)^## ")
 ACCEPTANCE_ARROW = re.compile(r"(?:→|->)")
 REF_CONNECTORS = re.compile(
     r"^[\s,.;:()+/&-]*(?:(?:and|or)[\s,.;:()+/&-]*)*$", re.IGNORECASE
 )
 
 
+LEADING_BULLET = re.compile(r"^\s*[-*+]\s+")
+LEADING_NUMBER = re.compile(r"^\s*(\d+)[.)]\s+")
+THEMATIC_BREAK = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
+TABLE_RULE = re.compile(r"^:?-+:?$")
+ESCAPED = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|])")
+
+
+def _words(text: str) -> list[str]:
+    """The words of one run of text without the backslashes, and without the `*` and `_` that a formatter moves round a word."""
+    found = []
+    for word in text.split():
+        word = ESCAPED.sub(r"\1", word)
+        if "`" not in word:
+            word = word.strip("*_") or word.strip()
+        if word:
+            found.append(word)
+    return found
+
+
+def _line_words(line: str) -> list[str]:
+    if THEMATIC_BREAK.match(line):
+        return ["---"]
+    if line.lstrip().startswith("|"):
+        found = ["|"]
+        for cell in line.strip().strip("|").split("|"):
+            found += ["---"] if TABLE_RULE.match(cell.strip()) else _words(cell)
+            found.append("|")
+        return found
+    if LEADING_BULLET.match(line):
+        return ["-", *_words(LEADING_BULLET.sub("", line, 1))]
+    if numbered := LEADING_NUMBER.match(line):
+        return [f"{numbered[1]}.", *_words(LEADING_NUMBER.sub("", line, 1))]
+    return _words(line)
+
+
 def plan_words(text: str) -> list[str]:
-    """The words of a plan; every table rule counts as one form."""
-    return [
-        "---" if word.count("-") > 2 and not word.strip("-:") else word
-        for word in text.split()
-    ]
+    """The words of a plan, the same after a formatter rewraps lines, moves list markers, emphasis marks and escapes, pads a table or redraws its rules."""
+    return [word for line in text.splitlines() for word in _line_words(line)]
 
 
 def normalize_acceptance_line(line: str) -> str:
@@ -382,39 +442,14 @@ def words_without_acceptance_refs(text: str) -> list[str] | None:
     """Words of a Complete plan with acceptance test references normalized so test-ref-only repairs match."""
     if plan_status(text) != "Complete":
         return None
-    heading = ACCEPTANCE_HEADING.search(text)
-    if heading is None:
+    span = acceptance_span(text)
+    if span is None:
         return None
-    end_match = NEXT_HEADING.search(text, heading.end())
-    end = end_match.start() if end_match else len(text)
+    start, end = span
     body = "\n".join(
-        normalize_acceptance_line(line)
-        for line in text[heading.end() : end].splitlines()
+        normalize_acceptance_line(line) for line in text[start:end].splitlines()
     )
-    return plan_words(f"{text[: heading.end()]}\n{body}\n{text[end:]}")
-
-
-def _repo_paths(root: Path, text: str) -> set[str]:
-    rel = PurePosixPath(text)
-    paths = {
-        rel.as_posix(),
-        *(parent.as_posix() for parent in rel.parents if parent != PurePosixPath(".")),
-    }
-    try:
-        paths.add((root / text).resolve().relative_to(root.resolve()).as_posix())
-    except ValueError:
-        pass
-    return paths
-
-
-def _acceptance_row_refs(text: str) -> list[list[tuple[str, str]]]:
-    from plans import CHECKBOX_REST, TEST_REFERENCE
-
-    sections = plan_sections(text, allow_placeholders=True)
-    return [
-        [(path, name.split("[", 1)[0]) for path, name in TEST_REFERENCE.findall(line)]
-        for line in CHECKBOX_REST.findall(sections["Acceptance + steps"])
-    ]
+    return plan_words(f"{text[:start]}\n{body}\n{text[end:]}")
 
 
 def held_text(root: Path, reference: str, name: str) -> str | None:
@@ -442,7 +477,7 @@ def held_words(root: Path, reference: str, name: str) -> list[str] | None:
 def verified_test_ref_repair(
     root: Path, references: set[str], name: str, changed: set[str]
 ) -> bool:
-    """True when an old Complete plan changed only acceptance test refs and every changed/affected test exists."""
+    """True when an old Complete plan changed only the targets after `→` on its checkboxes, whatever the form of the plan, and every new or affected target exists."""
     from plan_tests import missing_tests
 
     current = (root / name).read_text()
@@ -455,18 +490,12 @@ def verified_test_ref_repair(
         for text in base_texts
     ):
         return False
-    try:
-        acceptance_tests(plan_sections(current, allow_placeholders=True))
-        new_rows = _acceptance_row_refs(current)
-    except ValueError:
-        return False
-    base_rows: list[list[list[tuple[str, str]]]] = []
-    for text in base_texts:
-        assert text is not None
-        try:
-            base_rows.append(_acceptance_row_refs(text))
-        except ValueError:
-            base_rows.append([])
+    new_rows = [references for _, references in acceptance_rows(current)]
+    base_rows = [
+        [references for _, references in acceptance_rows(text)]
+        for text in base_texts
+        if text is not None
+    ]
     checked: list[tuple[str, str]] = []
     for index, row in enumerate(new_rows):
         common = (
@@ -477,7 +506,7 @@ def verified_test_ref_repair(
         checked.extend(
             ref
             for ref in row
-            if ref not in common or (_repo_paths(root, ref[0]) & changed)
+            if ref not in common or (repo_paths(root, ref[0]) & changed)
         )
     if missing := missing_tests(root, checked):
         raise ValueError(
@@ -512,6 +541,38 @@ def reformatted_plans(root: Path, base: str | None, changed: set[str]) -> set[st
             for reference in references
         )
         or verified_test_ref_repair(root, references, name, changed)
+    }
+
+
+def plan_text_unchanged(before: str | None, after: str) -> bool:
+    """The same words, or a Complete plan whose only change is the targets after `→` on its checkboxes."""
+    if before is None:
+        return False
+    if plan_words(before) == plan_words(after):
+        return True
+    kept = words_without_acceptance_refs(after)
+    return kept is not None and kept == words_without_acceptance_refs(before)
+
+
+def unedited_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
+    """Changed plan paths whose words equal those that the base and the branch point hold, or that only repoint test names: a formatter or a rename wrote them, not a person."""
+    names = [
+        name for name in changed if is_plan_path(Path(name)) and (root / name).is_file()
+    ]
+    references = {
+        reference
+        for reference in (base or "HEAD", default_branch_point(root))
+        if reference
+    }
+    return {
+        name
+        for name in names
+        if all(
+            plan_text_unchanged(
+                held_text(root, reference, name), (root / name).read_text()
+            )
+            for reference in references
+        )
     }
 
 

@@ -29,7 +29,7 @@ from scope_check import (
     refusal,
     requires_python_of,
 )
-from tool_setup import managed_command
+from tool_setup import command_uv_env, managed_command
 
 
 def printed(
@@ -38,6 +38,7 @@ def printed(
     done = subprocess.run(
         [*prefix, "check", "--show-settings", *arguments],
         cwd=directory,
+        env=command_uv_env(prefix),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -57,6 +58,7 @@ def shown(
     done = subprocess.run(
         [*prefix, "check", "--show-files", *arguments],
         cwd=directory,
+        env=command_uv_env(prefix),
         capture_output=True,
         text=True,
         timeout=timeout,

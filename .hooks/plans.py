@@ -7,7 +7,6 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from gate_config import (
-    ALL_ZERO_OBJECT_ID,
     SOURCE_FILE,
     TEST_FOLDERS,
     changed_files,
@@ -28,7 +27,7 @@ DOCUMENT_TITLE = re.compile(r"(?m)^# \S[^\n]*$")
 SURFACE_FIELD = re.compile(r"(?m)^Surface:")
 UX_REFERENCE = ".agents/skills/he-plan/references/ux.md"
 NOT_APPLICABLE_WITH_TEXT = re.compile(r"N/A — \S.+")
-TEST_FILE_SUFFIX = re.compile(r"\.(?:test|spec)\.")
+TEST_FILE_SUFFIX = re.compile(r"\.(?:test|spec)\.|_test\.(?:py|dart|[mc]?[jt]sx?)$")
 NOT_APPLICABLE_REASON_SEPARATOR = re.compile(r"\s+—\s+\S")
 SECTION_HEADING = re.compile(r"(?m)^## +([^\n]+)\n")
 DOCUMENT_SECTION = re.compile(r"(?m)^##[ \t]+([^\n]+)\n")
@@ -37,7 +36,7 @@ SURFACE_VALUE = re.compile(r"(Existing|New|Mock) — \S.+")
 TEST_REFERENCE = re.compile(r"`([^`\s]+?)::(?:[^`\n]*::)?([^`\n]+)`")
 DECISION_SECTION = re.compile(r"(?ms)^## Decision\n(.*?)(?=^## |\Z)")
 NONE_VALUE = re.compile(r"(?i:none)(?:[.;:](?:\s.*)?|\s+[—–-]\s.*)?")
-DELIVERY_TARGET_FIELD = re.compile(r"(?im)^\s*(?:[-*+]\s+)?Delivery target:")
+DELIVERY_TARGET_FIELD = re.compile(r"(?im)^\s*(?:[-*+]\s+)?Delivery target\b")
 CHECKBOX_LABEL = re.compile(r"(?m)^\s*(?:[-*+]|\d+[.)])\s+\[([^]\n]*)\](?:\s|$)")
 CHECKBOX_REST = re.compile(r"(?m)^\s*(?:[-*+]|\d+[.)])\s+\[[^]\n]*\](.*)$")
 PLACEHOLDER_STATUS = re.compile(
@@ -644,25 +643,41 @@ def validate_plan(path: Path, *, changed: bool = True) -> str:
     return status
 
 
+def line_references(line: str) -> list[tuple[str, str]]:
+    """The `path::test` names in the text of one checkbox line, without a `[case]` suffix."""
+    return [
+        (path, name.split("[", 1)[0]) for path, name in TEST_REFERENCE.findall(line)
+    ]
+
+
+def acceptance_references(sections: dict[str, str]) -> list[tuple[str, str]]:
+    """The `path::test` names of every acceptance line, whatever the form of the other lines."""
+    return [
+        reference
+        for line in CHECKBOX_REST.findall(sections["Acceptance + steps"])
+        for reference in line_references(line)
+    ]
+
+
 def acceptance_tests(
     sections: dict[str, str],
 ) -> tuple[list[tuple[str, str]], set[str]]:
     """Each acceptance checkbox names its `path::test` or requirement ID, or N/A — reason."""
     from requirement_registry import REQUIREMENT_ID
 
-    references: list[tuple[str, str]] = []
     requirements: set[str] = set()
     for line in CHECKBOX_REST.findall(sections["Acceptance + steps"]):
         found = TEST_REFERENCE.findall(line)
         named = set(REQUIREMENT_ID.findall(line))
+        if found:
+            named = {name for name in named if not name.startswith("HE-")}
         if not found and not named and not NOT_APPLICABLE_PROOF.search(line):
             raise ValueError(
                 "Acceptance + steps line needs a `path::test name` reference, "
                 f"a requirement ID or N/A — reason:{line[:80]}"
             )
-        references.extend((path, name.split("[", 1)[0]) for path, name in found)
         requirements |= named
-    return references, requirements
+    return acceptance_references(sections), requirements
 
 
 def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
@@ -681,7 +696,7 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
 def _validate_shipping(root: Path, path: Path, status: str) -> None:
     content = path.read_text()
     if status in {"Ready", "Complete"} and DELIVERY_TARGET_FIELD.search(content):
-        from shipping import plan_target_problem
+        from ship_scope import plan_target_problem
 
         verification = plan_sections(content)["Verification"]
         if problem := plan_target_problem(root, verification):
@@ -716,14 +731,17 @@ def plan_stage(root: Path, path: Path, changed: set[str]) -> str:
     return status
 
 
-def _is_test(path: PurePosixPath) -> bool:
+def is_test_name(path: PurePosixPath) -> bool:
     name = path.name
     return (
-        bool(TEST_FOLDERS.intersection(path.parts[:-1]))
-        or name.startswith("test_")
+        name.startswith("test_")
         or name.endswith(("_test.py", "_test.dart", "Tests.swift"))
         or bool(TEST_FILE_SUFFIX.search(name))
     )
+
+
+def _is_test(path: PurePosixPath) -> bool:
+    return bool(TEST_FOLDERS.intersection(path.parts[:-1])) or is_test_name(path)
 
 
 def _git_output(root: Path, *args: str) -> str:
@@ -767,6 +785,16 @@ def _point(root: Path) -> str | None:
     return None
 
 
+def plan_stages(
+    root: Path, applicable: list[Path], changed: set[str], asks_size: bool
+) -> dict[Path, str]:
+    """The stage of each plan; a plan that the change does not hold is named as another task's when it fails."""
+    try:
+        return {path: plan_stage(root, path, changed) for path in applicable}
+    except ValueError as error:
+        raise ValueError(f"{error}{OTHER_PLAN * asks_size}") from error
+
+
 def validate_plans(
     root: Path, base: str | None = None, stage: str | None = None
 ) -> str:
@@ -774,7 +802,7 @@ def validate_plans(
         judged_plans,
         judged_point,
         plan_not_needed,
-        update_only,
+        update_needs_no_plan,
     )
     from plan_parent import may_ride_along
     from plan_tests import unchanged_plan_test_problem
@@ -788,13 +816,7 @@ def validate_plans(
     if stage is None:
         stage = "Draft" if planning_only(root, changed) else "Complete"
     # Unrelated open plans must not block a verified Hard Eng update branch.
-    if (
-        base is not None
-        and not explicit_stage
-        and changed
-        and update_only(root, base, changed)
-    ):
-        print("Plan: only files the verified Hard Eng update wrote; no plan needed.")
+    if update_needs_no_plan(root, base, changed, explicit_stage):
         return stage
     changed, paths, applicable = judged_plans(root, base, changed)
     unchanged_plan_test_problem(
@@ -815,7 +837,7 @@ def validate_plans(
         raise ValueError(
             "repository changes need an applicable PLAN.md; use the HE Plan template"
         )
-    statuses = {path: plan_stage(root, path, changed) for path in applicable}
+    statuses = plan_stages(root, applicable, changed, asks_size)
     reached = any(
         STAGES.index(status) >= STAGES.index(stage) for status in statuses.values()
     )
@@ -915,40 +937,10 @@ def validate_decisions(root: Path, base: str | None = None) -> None:
         )
 
 
-def validate_attribution(root: Path, base: str | None = None) -> None:
-    from agent_hooks import attribution_off, reject_attribution
-
-    if (
-        not attribution_off(root, "commit")
-        or subprocess.run(
-            ["git", "rev-parse", "--verify", "--quiet", "HEAD"],
-            cwd=root,
-            stdout=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-    ):
-        return
-    point = base or default_branch_point(root) or "HEAD"
-    span = "HEAD" if ALL_ZERO_OBJECT_ID.fullmatch(point) else f"{point}..HEAD"
-    try:
-        log = _git_output(root, "log", "--format=%x1e%h%x1f%ae%x1f%ce%n%B", span)
-    except subprocess.CalledProcessError as error:
-        raise ValueError(
-            "Cannot verify commit attribution; fetch or supply a valid Git --base"
-        ) from error
-    for entry in filter(None, log.split("\x1e")):
-        header, _, text = entry.partition("\n")
-        revision, *emails = header.split("\x1f")
-        if any(CLAUDE_EMAIL.fullmatch(email) for email in emails):
-            raise ValueError(f"Commit {revision} has a Claude author or committer")
-        reject_attribution(root, "commit", text, f"Commit {revision}")
-
-
-CLAUDE_EMAIL = re.compile(r"noreply@anthropic\.com", re.IGNORECASE)
-
-
 def validate_records(root: Path, base: str | None) -> None:
     validate_decisions(root, base)
+    from commit_attribution import validate_attribution
+
     validate_attribution(root, base)
     from requirement_registry import validate_requirements
 

@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import forge
+import gitlab_ci
 from ci_cache import TOOL_DIRECTORIES, report_cache_problems
 from ci_jobs import migrate_bun_version, migrate_runner_variable, migrate_swift_runner
 from gate_config import GateConfig, Group, json_file
@@ -131,6 +133,8 @@ def impact_tools(root: Path, groups: list[Group]) -> list[str]:
             tools.append("poetry@latest")
         if language == "javascript":
             tools.append(bun_specification(root, group, groups))
+        if language == "deno" or "deno" in executables:
+            tools.append("deno@latest")
     if "flutter@latest" in tools:
         tools = [tool for tool in tools if tool != "dart@latest"]
     return list(dict.fromkeys(tools))
@@ -329,7 +333,7 @@ def workflow_tools(root: Path, config: GateConfig) -> list[str]:
     for package in config["packages"]:
         directory = root / package["path"]
         language = package.get("language")
-        if language not in {"python", "javascript", "dart"}:
+        if language not in {"python", "javascript", "dart", "deno"}:
             continue
         try:
             manager = dependency_command(directory, language)[0]
@@ -337,7 +341,7 @@ def workflow_tools(root: Path, config: GateConfig) -> list[str]:
             if language != "javascript":
                 raise
             manager = "bun"
-        if manager in {"dart", "flutter", "bun", "poetry"}:
+        if manager in {"dart", "flutter", "bun", "poetry", "deno"}:
             specification = (
                 bun_specification(root, package, groups)
                 if language == "javascript"
@@ -641,7 +645,11 @@ def setup_installed(
     """Whether changed setup-owned files are what the release's setup writes from the base."""
     from agent_hooks import HOOK_FILES
 
-    owned = names & {".github/workflows/hard-eng.yml", *HOOK_FILES.values()}
+    owned = names & {
+        ".github/workflows/hard-eng.yml",
+        ".gitlab-ci.yml",
+        *HOOK_FILES.values(),
+    }
     return not owned or setup_written(root, base, owned, sources) == owned
 
 
@@ -868,53 +876,22 @@ def add_workflow_checks(config: GateConfig) -> None:
 
 def job_repository(root: Path) -> bool:
     """Whether the check root belongs to the repository that the CI job checked out: the repository of the workspace itself (a package below it included), or a repository inside the workspace whose origin is GITHUB_REPOSITORY (a checkout with `path:`). A repository that a test or the canary creates, and a clone outside the workspace, are other trees."""
-    workspace = os.environ.get("GITHUB_WORKSPACE", "")
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    if not workspace or not top:
-        return False
-    top_path, base = Path(top).resolve(), Path(workspace).resolve()
-    if top_path == base:
-        return True
-    name = os.environ.get("GITHUB_REPOSITORY", "").lower()
-    origin = (
-        subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        .stdout.strip()
-        .lower()
-    )
-    return bool(
-        name
-        and base in top_path.parents
-        and origin.removesuffix(".git").endswith(("/" + name, ":" + name))
-    )
+    if forge.is_gitlab_only():
+        return gitlab_ci.ci_job_repository(root, "CI_PROJECT_DIR", "CI_PROJECT_PATH")
+    return gitlab_ci.ci_job_repository(root, "GITHUB_WORKSPACE", "GITHUB_REPOSITORY")
 
 
 def require_ci_base(base: str | None, root: Path) -> None:
-    sha = os.environ.get("GITHUB_SHA", "")
-    if os.environ.get("GITHUB_ACTIONS") == "true" and sha and job_repository(root):
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
-        if head != sha:
-            raise ValueError(
-                f"The checkout is at {head or 'no commit'}, not at GITHUB_SHA {sha}, so the check would judge another tree; "
-                "remove `ref:` from the checkout step and any step that moves HEAD before the check"
-            )
+    if forge.is_gitlab_only():
+        return gitlab_ci.require_gitlab_ci_base(base, root)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        gitlab_ci.require_ci_checkout(
+            root,
+            "GITHUB_SHA",
+            "GITHUB_WORKSPACE",
+            "GITHUB_REPOSITORY",
+            "remove `ref:` from the checkout step and any step that moves HEAD before the check",
+        )
     if (
         os.environ.get("GITHUB_ACTIONS") == "true"
         and os.environ.get("GITHUB_EVENT_NAME")
@@ -930,34 +907,14 @@ def require_ci_base(base: str | None, root: Path) -> None:
 
 def push_base(root: Path, base: str | None) -> str | None:
     """A force push names a base outside the new history; compare with HEAD's parent."""
+    if forge.is_gitlab_only():
+        return gitlab_ci.gitlab_push_base(root, base)
     if (
         os.environ.get("GITHUB_ACTIONS") != "true"
         or os.environ.get("GITHUB_EVENT_NAME") != "push"
-        or not base
-        or subprocess.run(
-            ["git", "cat-file", "-e", base + "^{commit}"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
     ):
         return base
-    parent = subprocess.run(
-        ["git", "rev-parse", "--verify", "-q", "HEAD^"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if parent.returncode:
-        return base
-    print(
-        f"Push base {base[:12]} is not in this history (force push); "
-        "checking changes since HEAD's parent.",
-        file=sys.stderr,
-    )
-    return parent.stdout.strip()
+    return gitlab_ci.resolve_push_base(root, base)
 
 
 PR_TEXT = ".github/workflows/pr-text.yml"
@@ -967,6 +924,9 @@ GATES_FILE = "hard-eng.gates.json"
 def configure_github_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
+    if forge.detect_forge(root) == "gitlab":
+        gitlab_ci.configure_gitlab_ci(root, config, changes)
+        return
     workflow = ".github/workflows/hard-eng.yml"
     configure_ci(root, source, config, changes)
     if workflow in changes:
