@@ -48,76 +48,19 @@ pub(super) fn analyze_project(
         });
     }
     let dead_code = analyze_project_dead_code(project, request)?;
-    let policy_violations = analyze_project_policy(project, request)?;
+    let policy_packs = load_project_policy_packs(project, request)?;
     let (
         (
             (symbols, (cycles, re_export_cycles)),
-            (boundary_violations, boundary_coverage, boundary_call_violations),
+            ((boundary_violations, boundary_coverage, boundary_call_violations), policy_violations),
         ),
         ((dependency_hygiene, duplicates, health), (feature_flags, security, routes, widgets)),
     ) = rayon::join(
-        || {
-            rayon::join(
-                || {
-                    rayon::join(
-                        || analyze_project_symbols(project, request, dead_code.as_ref()),
-                        || {
-                            rayon::join(
-                                || analyze_project_cycles(project, request.command),
-                                || analyze_project_re_export_cycles(project, request.command),
-                            )
-                        },
-                    )
-                },
-                || {
-                    let boundaries = analyze_project_boundaries(project, request);
-                    let coverage = analyze_project_boundary_coverage(project, request);
-                    let calls = analyze_project_boundary_calls(project, request);
-                    (boundaries, coverage, calls)
-                },
-            )
-        },
-        || {
-            rayon::join(
-                || {
-                    let (dependency_hygiene, (duplicates, health)) = rayon::join(
-                        || analyze_project_dependencies(project, request),
-                        || {
-                            rayon::join(
-                                || analyze_project_duplicates(project, request),
-                                || analyze_project_health(project, request),
-                            )
-                        },
-                    );
-                    (dependency_hygiene, duplicates, health)
-                },
-                || {
-                    let ((feature_flags, security), (routes, widgets)) = rayon::join(
-                        || {
-                            rayon::join(
-                                || analyze_project_flags(project, request),
-                                || analyze_project_security(project, request, dead_code.as_ref()),
-                            )
-                        },
-                        || {
-                            rayon::join(
-                                || analyze_project_routes(project, request.command),
-                                || {
-                                    analyze_project_widgets(
-                                        project,
-                                        request.command,
-                                        dead_code.as_ref(),
-                                    )
-                                },
-                            )
-                        },
-                    );
-                    (feature_flags, security, routes, widgets)
-                },
-            )
-        },
+        || analyze_project_graph_and_policy(project, request, dead_code.as_ref(), &policy_packs),
+        || analyze_project_quality_and_surfaces(project, request, dead_code.as_ref()),
     );
 
+    let policy_violations = policy_violations?;
     Ok(AnalysisResults {
         command: request.command,
         symbols,
@@ -318,20 +261,142 @@ fn analyze_project_boundary_calls(
     }
 }
 
-fn analyze_project_policy(
+type GraphAndPolicyResults = (
+    (
+        Option<crate::SymbolReport>,
+        (Vec<crate::DependencyCycle>, Vec<crate::ReExportCycle>),
+    ),
+    (
+        (
+            Vec<crate::BoundaryViolation>,
+            Vec<crate::BoundaryCoverageGap>,
+            Result<Vec<crate::BoundaryCallViolation>, CliError>,
+        ),
+        Result<Vec<crate::PolicyViolation>, CliError>,
+    ),
+);
+
+type QualityAndSurfaceResults = (
+    (
+        Result<Option<crate::DependencyHygieneReport>, CliError>,
+        Result<Option<crate::DuplicateCodeReport>, CliError>,
+        Result<Option<crate::HealthReport>, CliError>,
+    ),
+    (
+        Result<Option<crate::FeatureFlagReport>, CliError>,
+        Result<Option<crate::SecurityReport>, CliError>,
+        Option<crate::RouteCollisionReport>,
+        Result<Option<crate::WidgetReport>, CliError>,
+    ),
+);
+
+fn analyze_project_graph_and_policy(
     project: &ScannedProject,
     request: &CommandRequest,
+    dead_code: Option<&crate::DeadCodeReport>,
+    policy_packs: &[crate::PolicyPack],
+) -> GraphAndPolicyResults {
+    rayon::join(
+        || {
+            rayon::join(
+                || analyze_project_symbols(project, request, dead_code),
+                || {
+                    rayon::join(
+                        || analyze_project_cycles(project, request.command),
+                        || analyze_project_re_export_cycles(project, request.command),
+                    )
+                },
+            )
+        },
+        || {
+            rayon::join(
+                || {
+                    let boundaries = analyze_project_boundaries(project, request);
+                    let coverage = analyze_project_boundary_coverage(project, request);
+                    let calls = analyze_project_boundary_calls(project, request);
+                    (boundaries, coverage, calls)
+                },
+                || detect_project_policy_violations(project, request, policy_packs),
+            )
+        },
+    )
+}
+
+fn analyze_project_quality_and_surfaces(
+    project: &ScannedProject,
+    request: &CommandRequest,
+    dead_code: Option<&crate::DeadCodeReport>,
+) -> QualityAndSurfaceResults {
+    rayon::join(
+        || {
+            let (dependency_hygiene, (duplicates, health)) = rayon::join(
+                || analyze_project_dependencies(project, request),
+                || {
+                    rayon::join(
+                        || analyze_project_duplicates(project, request),
+                        || analyze_project_health(project, request),
+                    )
+                },
+            );
+            (dependency_hygiene, duplicates, health)
+        },
+        || {
+            let ((feature_flags, security), (routes, widgets)) = rayon::join(
+                || {
+                    rayon::join(
+                        || analyze_project_flags(project, request),
+                        || analyze_project_security(project, request, dead_code),
+                    )
+                },
+                || {
+                    rayon::join(
+                        || analyze_project_routes(project, request.command),
+                        || analyze_project_widgets(project, request.command, dead_code),
+                    )
+                },
+            );
+            (feature_flags, security, routes, widgets)
+        },
+    )
+}
+
+fn load_project_policy_packs(
+    project: &ScannedProject,
+    request: &CommandRequest,
+) -> Result<Vec<crate::PolicyPack>, CliError> {
+    match request.command {
+        ReportCommand::Check | ReportCommand::Audit => request
+            .policy_packs
+            .iter()
+            .map(|path| load_policy_pack(&project.root, path))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(CliError::from),
+        ReportCommand::DeadCode
+        | ReportCommand::Cycles
+        | ReportCommand::Dupes
+        | ReportCommand::Health
+        | ReportCommand::Flags
+        | ReportCommand::Security => Ok(Vec::new()),
+        ReportCommand::TraceFile
+        | ReportCommand::TraceSymbol
+        | ReportCommand::TraceDependency
+        | ReportCommand::TraceClone
+        | ReportCommand::Inspect => unreachable!("trace commands do not use AnalysisResults"),
+    }
+}
+
+fn detect_project_policy_violations(
+    project: &ScannedProject,
+    request: &CommandRequest,
+    packs: &[crate::PolicyPack],
 ) -> Result<Vec<crate::PolicyViolation>, CliError> {
     match request.command {
-        ReportCommand::Check | ReportCommand::Audit => {
-            let packs = request
-                .policy_packs
-                .iter()
-                .map(|path| load_policy_pack(&project.root, path))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(detect_policy_violations(project, &packs)?)
+        ReportCommand::Check | ReportCommand::Audit if !packs.is_empty() => {
+            Ok(detect_policy_violations(project, packs)?)
         }
-        ReportCommand::DeadCode
+        ReportCommand::Check
+        | ReportCommand::Audit
+        | ReportCommand::DeadCode
         | ReportCommand::Cycles
         | ReportCommand::Dupes
         | ReportCommand::Health
