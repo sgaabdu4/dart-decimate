@@ -39,7 +39,10 @@ Execution: One builder, this session; unit tests, full `cargo test --all-targets
 
 Parallelizing analysis passes could introduce nondeterminism only if passes mutated shared state or iterated hash maps in output order; every pass reads immutable `&ScannedProject` / `&Option<DeadCodeReport>` and produces independent owned reports in deterministic order, proven by byte-for-byte identical JSON output against `0.0.81`. Recovery: revert the commit.
 
-Review declined: Fail-fast policy test does not instrument whether rayon::join was entered :: Verified directly against `src/cli/analyze.rs:50-51` (`let policy_violations = analyze_project_policy(project, request)?;` executes and returns via `?` before `rayon::join` at line 57), and adding production test-only counters or hooks solely to observe internal call order violates `HE-YAGNI`.
+Review declined: Fail-fast policy test does not instrument whether rayon::join was entered :: Verified directly against `src/cli/analyze.rs:50-51` (`let policy_packs = load_project_policy_packs(project, request)?;` validates and returns via `?` before `rayon::join`), and adding production test-only counters or hooks solely to observe internal call order violates `HE-YAGNI`.
+Review declined: .hooks/models.py:210 fallback reads .agents/models.json from the branch under review when absent on base :: Upstream verified Hard Eng scaffold file installed unmodified from verified release `b47ff316` via `setup.sh`; editing `.hooks/` inside this repository breaks upstream Hard Eng release verification and belongs in `sgaabdu4/hard-eng`.
+Review declined: .hooks/challenge.py:479 finding parser misses file:line following a severity label :: Upstream verified Hard Eng scaffold file installed unmodified from verified release `b47ff316` via `setup.sh`; editing `.hooks/` inside this repository breaks upstream Hard Eng release verification and belongs in `sgaabdu4/hard-eng`.
+Review declined: .hooks/gitlab_ship.py:666 GitLab release exemption inconsistency between ready and delivered :: Upstream verified Hard Eng scaffold file installed unmodified from verified release `b47ff316` via `setup.sh`; editing `.hooks/` inside this repository breaks upstream Hard Eng release verification and belongs in `sgaabdu4/hard-eng`.
 
 ## ux_reference
 
