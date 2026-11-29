@@ -385,7 +385,7 @@ mod tests {
         std::fs::write(dir.join("pubspec.yaml"), "name: sample\n")?;
         std::fs::write(
             dir.join("lib/a.dart"),
-            "class UniqueType {}\nclass _Dup {}\nclass _Dup {}\n_Dup leak() => _Dup();\n",
+            "class UniqueType {}\nclass _Only {}\nclass _Dup {}\nclass _Dup {}\n_Only clearLeak() => _Only();\n_Dup dupLeak() => _Dup();\n",
         )?;
         let project = crate::scan_project(&dir)?;
         let index = SymbolIndex::from_project(&project);
@@ -406,12 +406,51 @@ mod tests {
         );
         assert!(
             lookup
+                .top_level_identity(
+                    &project,
+                    &index,
+                    &file,
+                    DeclarationKind::Function,
+                    "clearLeak",
+                    0
+                )
+                .is_some()
+        );
+        assert!(
+            lookup
+                .top_level_identity(
+                    &project,
+                    &index,
+                    &file,
+                    DeclarationKind::Function,
+                    "dupLeak",
+                    0
+                )
+                .is_some()
+        );
+        assert!(
+            lookup
                 .top_level_identity(&project, &index, &file, DeclarationKind::Class, "_Dup", 0)
                 .is_none()
         );
+        assert_eq!(lookup.library_types(&file, "_Only").len(), 1);
         assert_eq!(lookup.library_types(&file, "_Dup").len(), 2);
 
         let report = crate::analyze_symbols(&project, None);
+        assert!(
+            report
+                .semantic
+                .type_couplings
+                .iter()
+                .any(|item| item.source.name == "clearLeak" && item.target.name == "_Only")
+        );
+        assert!(
+            !report
+                .semantic
+                .type_couplings
+                .iter()
+                .any(|item| item.source.name == "dupLeak")
+        );
         assert!(
             report
                 .semantic
