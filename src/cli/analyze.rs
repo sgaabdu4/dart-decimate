@@ -575,14 +575,12 @@ mod tests {
     use crate::cli::{command, request_from_matches, run_from};
     use crate::scan_project;
 
-    fn assert_expected_report(
-        parsed: &serde_json::Value,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut expected: serde_json::Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/o1-parity-0.0.81.json"))?;
-        expected["tool"] =
-            serde_json::json!(format!("dart-decimate {}", env!("CARGO_PKG_VERSION")));
-        assert_eq!(parsed, &expected);
+    fn assert_expected_report(emitted: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+        let expected = include_str!("../../tests/fixtures/o1-parity-0.0.81.json").replace(
+            "\"tool\": \"dart-decimate 0.0.81\"",
+            &format!("\"tool\": \"dart-decimate {}\"", env!("CARGO_PKG_VERSION")),
+        );
+        assert_eq!(std::str::from_utf8(emitted)?, expected);
         Ok(())
     }
 
@@ -637,8 +635,7 @@ mod tests {
         assert_eq!(code_first, 1);
         assert_eq!(code_first, code_second);
         assert_eq!(first, second);
-        let parsed: serde_json::Value = serde_json::from_slice(&first)?;
-        assert_expected_report(&parsed)?;
+        assert_expected_report(&first)?;
 
         let project = scan_project(&dir)?;
         std::fs::remove_file(dir.join("lib/main.dart"))?;
