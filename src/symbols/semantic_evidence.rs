@@ -374,4 +374,51 @@ mod tests {
         assert_eq!(report.omitted_candidates, 1);
         assert!(report.reasons.contains(&SemanticOmissionReason::Capacity));
     }
+
+    #[test]
+    fn declaration_lookup_resolves_unique_type_and_reports_ambiguous_owner()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::env::temp_dir().join(format!("dart-decimate-decl-lookup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lib"))?;
+        std::fs::write(dir.join("pubspec.yaml"), "name: sample\n")?;
+        std::fs::write(
+            dir.join("lib/a.dart"),
+            "class UniqueType {}\nclass _Dup {}\nclass _Dup {}\n_Dup leak() => _Dup();\n",
+        )?;
+        let project = crate::scan_project(&dir)?;
+        let index = SymbolIndex::from_project(&project);
+        let lookup = DeclarationLookup::build(&index);
+        let file = normalize_against(&project.root, &project.root.join("lib/a.dart"));
+
+        assert!(
+            lookup
+                .top_level_identity(
+                    &project,
+                    &index,
+                    &file,
+                    DeclarationKind::Class,
+                    "UniqueType",
+                    1
+                )
+                .is_some()
+        );
+        assert!(
+            lookup
+                .top_level_identity(&project, &index, &file, DeclarationKind::Class, "_Dup", 0)
+                .is_none()
+        );
+        assert_eq!(lookup.library_types(&file, "_Dup").len(), 2);
+
+        let report = crate::analyze_symbols(&project, None);
+        assert!(
+            report
+                .semantic
+                .reasons
+                .contains(&SemanticOmissionReason::AmbiguousOwner)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 }
