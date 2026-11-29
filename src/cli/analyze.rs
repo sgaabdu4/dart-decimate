@@ -578,42 +578,11 @@ mod tests {
     fn assert_expected_report(
         parsed: &serde_json::Value,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(parsed["schema_version"], "dart-decimate.report.v1");
-        assert_eq!(parsed["kind"], "combined");
-        assert_eq!(parsed["command"], "check");
-        assert_eq!(parsed["verdict"], "fail");
-        assert_eq!(parsed["summary"]["files"], 3);
-        assert_eq!(parsed["summary"]["dead_files"], 1);
-        assert_eq!(parsed["summary"]["unused_exports"], 1);
-        assert_eq!(parsed["summary"]["cycles"], 0);
-        assert_eq!(parsed["summary"]["code_duplications"], 0);
-        assert_eq!(parsed["summary"]["findings"], 2);
-        assert_eq!(parsed["clone_groups"], serde_json::json!([]));
-        assert_eq!(parsed["semantic"]["completeness"], "partial");
-        assert_eq!(parsed["semantic"]["candidate_count"], 1);
-        assert_eq!(parsed["semantic"]["processed_candidates"], 1);
-
-        let findings = parsed["findings"]
-            .as_array()
-            .ok_or("missing findings array")?;
-        assert_eq!(findings.len(), 2);
-        assert_eq!(findings[0]["rule_id"], "dart-decimate/dead-file");
-        assert_eq!(findings[0]["kind"], "dead-file");
-        assert_eq!(findings[0]["severity"], "error");
-        assert_eq!(findings[0]["path"], "lib/src/dead.dart");
-        assert_eq!(findings[0]["safe_to_delete"], true);
-        assert_eq!(findings[0]["actions"].as_array().map(Vec::len), Some(1));
-        assert_eq!(findings[1]["rule_id"], "dart-decimate/unused-export");
-        assert_eq!(findings[1]["kind"], "unused-export");
-        assert_eq!(findings[1]["severity"], "error");
-        assert_eq!(findings[1]["path"], "lib/src/used.dart");
-        assert_eq!(findings[1]["line"], 2);
-        assert!(
-            findings[1]["message"]
-                .as_str()
-                .is_some_and(|message| message.contains("unusedFn"))
-        );
-        assert_eq!(findings[1]["actions"].as_array().map(Vec::len), Some(2));
+        let mut expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/o1-parity-0.0.81.json"))?;
+        expected["tool"] =
+            serde_json::json!(format!("dart-decimate {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(parsed, &expected);
         Ok(())
     }
 
