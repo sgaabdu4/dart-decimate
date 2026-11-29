@@ -48,23 +48,92 @@ pub(super) fn analyze_project(
         });
     }
     let dead_code = analyze_project_dead_code(project, request)?;
+    let (
+        (
+            (symbols, (cycles, re_export_cycles)),
+            (boundary_violations, boundary_coverage, boundary_call_violations, policy_violations),
+        ),
+        ((dependency_hygiene, duplicates, health), (feature_flags, security, routes, widgets)),
+    ) = rayon::join(
+        || {
+            rayon::join(
+                || {
+                    rayon::join(
+                        || analyze_project_symbols(project, request, dead_code.as_ref()),
+                        || {
+                            rayon::join(
+                                || analyze_project_cycles(project, request.command),
+                                || analyze_project_re_export_cycles(project, request.command),
+                            )
+                        },
+                    )
+                },
+                || {
+                    let boundaries = analyze_project_boundaries(project, request);
+                    let coverage = analyze_project_boundary_coverage(project, request);
+                    let calls = analyze_project_boundary_calls(project, request);
+                    let policy = analyze_project_policy(project, request);
+                    (boundaries, coverage, calls, policy)
+                },
+            )
+        },
+        || {
+            rayon::join(
+                || {
+                    let (dependency_hygiene, (duplicates, health)) = rayon::join(
+                        || analyze_project_dependencies(project, request),
+                        || {
+                            rayon::join(
+                                || analyze_project_duplicates(project, request),
+                                || analyze_project_health(project, request),
+                            )
+                        },
+                    );
+                    (dependency_hygiene, duplicates, health)
+                },
+                || {
+                    let ((feature_flags, security), (routes, widgets)) = rayon::join(
+                        || {
+                            rayon::join(
+                                || analyze_project_flags(project, request),
+                                || analyze_project_security(project, request, dead_code.as_ref()),
+                            )
+                        },
+                        || {
+                            rayon::join(
+                                || analyze_project_routes(project, request.command),
+                                || {
+                                    analyze_project_widgets(
+                                        project,
+                                        request.command,
+                                        dead_code.as_ref(),
+                                    )
+                                },
+                            )
+                        },
+                    );
+                    (feature_flags, security, routes, widgets)
+                },
+            )
+        },
+    );
 
     Ok(AnalysisResults {
         command: request.command,
-        symbols: analyze_project_symbols(project, request, dead_code.as_ref()),
-        cycles: analyze_project_cycles(project, request.command),
-        re_export_cycles: analyze_project_re_export_cycles(project, request.command),
-        boundary_violations: analyze_project_boundaries(project, request),
-        boundary_coverage: analyze_project_boundary_coverage(project, request),
-        boundary_call_violations: analyze_project_boundary_calls(project, request)?,
-        policy_violations: analyze_project_policy(project, request)?,
-        dependency_hygiene: analyze_project_dependencies(project, request)?,
-        duplicates: analyze_project_duplicates(project, request)?,
-        health: analyze_project_health(project, request)?,
-        feature_flags: analyze_project_flags(project, request)?,
-        security: analyze_project_security(project, request, dead_code.as_ref())?,
-        routes: analyze_project_routes(project, request.command),
-        widgets: analyze_project_widgets(project, request.command, dead_code.as_ref())?,
+        symbols,
+        cycles,
+        re_export_cycles,
+        boundary_violations,
+        boundary_coverage,
+        boundary_call_violations: boundary_call_violations?,
+        policy_violations: policy_violations?,
+        dependency_hygiene: dependency_hygiene?,
+        duplicates: duplicates?,
+        health: health?,
+        feature_flags: feature_flags?,
+        security: security?,
+        routes,
+        widgets: widgets?,
         file_scope: project
             .scope
             .as_ref()

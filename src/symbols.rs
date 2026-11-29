@@ -17,6 +17,7 @@ use crate::{
 mod duplicate_declarations;
 mod extensions;
 mod index;
+use index::ReachableCounts;
 pub(crate) mod path_filters;
 mod private_type_leaks;
 mod riverpod;
@@ -177,9 +178,33 @@ pub fn analyze_symbols_with_options(
     };
     let (unused_exports, (unused_members, outside_types_unread, outside_unread)) =
         if let Some(dead_code) = dead_code {
+            let reachable_files = dead_code
+                .reachable_files
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            let dead_files = dead_code
+                .dead_files
+                .iter()
+                .map(|dead_file| dead_file.path.clone())
+                .collect::<BTreeSet<_>>();
+            let counts = index.reachable_counts(&reachable_files);
             (
-                unused_exports(project, dead_code, &index, options),
-                unused_members(project, dead_code, &index),
+                unused_exports(
+                    project,
+                    dead_code,
+                    &index,
+                    &counts,
+                    (&reachable_files, &dead_files),
+                    options,
+                ),
+                unused_members(
+                    project,
+                    dead_code,
+                    &index,
+                    &counts,
+                    (&reachable_files, &dead_files),
+                ),
             )
         } else {
             (Vec::new(), (Vec::new(), 0, UnreadOutside::default()))
@@ -217,22 +242,14 @@ fn unused_exports(
     project: &ScannedProject,
     dead_code: &DeadCodeReport,
     index: &SymbolIndex,
+    counts: &ReachableCounts<'_>,
+    (reachable_files, dead_files): (&BTreeSet<PathBuf>, &BTreeSet<PathBuf>),
     options: SymbolAnalysisOptions,
 ) -> Vec<UnusedExport> {
-    let reachable_files = dead_code
-        .reachable_files
-        .iter()
-        .cloned()
-        .collect::<BTreeSet<_>>();
     let entry_points = dead_code
         .entry_points
         .iter()
         .cloned()
-        .collect::<BTreeSet<_>>();
-    let dead_files = dead_code
-        .dead_files
-        .iter()
-        .map(|dead_file| dead_file.path.clone())
         .collect::<BTreeSet<_>>();
 
     let mut unused_exports = index
@@ -242,9 +259,8 @@ fn unused_exports(
             unused_export_from_declaration(
                 project,
                 index,
-                &reachable_files,
-                &entry_points,
-                &dead_files,
+                counts,
+                (reachable_files, &entry_points, dead_files),
                 declaration,
                 options,
             )
@@ -273,18 +289,9 @@ fn unused_members(
     project: &ScannedProject,
     dead_code: &DeadCodeReport,
     index: &SymbolIndex,
+    counts: &ReachableCounts<'_>,
+    (reachable_files, dead_files): (&BTreeSet<PathBuf>, &BTreeSet<PathBuf>),
 ) -> (Vec<UnusedMember>, usize, UnreadOutside) {
-    let reachable_files = dead_code
-        .reachable_files
-        .iter()
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    let dead_files = dead_code
-        .dead_files
-        .iter()
-        .map(|dead_file| dead_file.path.clone())
-        .collect::<BTreeSet<_>>();
-
     let public_members = PublicMemberContext::new(project, dead_code, index);
     let mut unused_members = index
         .members
@@ -293,7 +300,8 @@ fn unused_members(
             unused_member_from_declaration(
                 project,
                 index,
-                (&reachable_files, &dead_files),
+                counts,
+                (reachable_files, dead_files),
                 &public_members,
                 member,
             )
@@ -445,9 +453,12 @@ fn package_folder(root: &Path, package: &Path) -> String {
 fn unused_export_from_declaration(
     project: &ScannedProject,
     index: &SymbolIndex,
-    reachable_files: &BTreeSet<PathBuf>,
-    entry_points: &BTreeSet<PathBuf>,
-    dead_files: &BTreeSet<PathBuf>,
+    counts: &ReachableCounts<'_>,
+    (reachable_files, entry_points, dead_files): (
+        &BTreeSet<PathBuf>,
+        &BTreeSet<PathBuf>,
+        &BTreeSet<PathBuf>,
+    ),
     indexed: &IndexedDeclaration,
     options: SymbolAnalysisOptions,
 ) -> Option<UnusedExport> {
@@ -463,7 +474,7 @@ fn unused_export_from_declaration(
         return None;
     }
 
-    let reference_count = index.reference_count(&indexed.declaration.name, reachable_files);
+    let reference_count = counts.reference_count(&indexed.declaration.name);
     let public_export = index.is_public_export(&indexed.path, &indexed.declaration.name)
         && !(options.include_entry_exports && entry_points.contains(&indexed.path));
     if reference_count != 0 || public_export {
@@ -476,28 +487,23 @@ fn unused_export_from_declaration(
         name: indexed.declaration.name.clone(),
         location: indexed.declaration.location,
         reference_count,
-        safe_to_delete: is_simple_unused_declaration(index, indexed),
+        safe_to_delete: is_simple_unused_declaration(counts, indexed),
     })
 }
 
-fn is_simple_unused_declaration(index: &SymbolIndex, indexed: &IndexedDeclaration) -> bool {
+fn is_simple_unused_declaration(
+    counts: &ReachableCounts<'_>,
+    indexed: &IndexedDeclaration,
+) -> bool {
     let range = indexed.declaration.range;
     range.start_line == range.end_line
-        && index
-            .declarations
-            .iter()
-            .filter(|candidate| {
-                candidate.path == indexed.path
-                    && candidate.declaration.location.line == indexed.declaration.location.line
-            })
-            .take(2)
-            .count()
-            == 1
+        && counts.declarations_on_line(&indexed.path, indexed.declaration.location.line) == 1
 }
 
 fn unused_member_from_declaration(
     project: &ScannedProject,
     index: &SymbolIndex,
+    counts: &ReachableCounts<'_>,
     (reachable_files, dead_files): (&BTreeSet<PathBuf>, &BTreeSet<PathBuf>),
     public_members: &PublicMemberContext,
     indexed: &IndexedMember,
@@ -513,17 +519,14 @@ fn unused_member_from_declaration(
     }
 
     let reference_count = if indexed.member.kind == MemberKind::EnumConstant {
-        index.qualified_reference_count(
-            &indexed.member.owner,
-            &indexed.member.name,
-            reachable_files,
-        ) + index.dot_shorthand_reference_count(&indexed.member.name, reachable_files)
-            + index.qualified_reference_count(&indexed.member.owner, "values", reachable_files)
+        counts.qualified_reference_count(&indexed.member.owner, &indexed.member.name)
+            + counts.dot_shorthand_reference_count(&indexed.member.name)
+            + counts.qualified_reference_count(&indexed.member.owner, "values")
     } else if is_private(&indexed.member.name) {
         let library = index.library_path(&indexed.path);
-        index.library_reference_count(&indexed.member.name, library, reachable_files)
+        counts.private_library_reference_count(&indexed.member.name, library)
     } else {
-        index.reference_count(&indexed.member.name, reachable_files)
+        counts.reference_count(&indexed.member.name)
     };
     if reference_count != 0 {
         return None;

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::ScannedProject;
@@ -7,9 +7,41 @@ use crate::graph::normalize_against;
 
 use super::{
     IndexedDeclaration, IndexedMember, IndexedReference, SymbolIndex,
-    extend_generated_provider_owner_references, extend_implicit_extension_references,
+    extend_generated_provider_owner_references, extend_implicit_extension_references, is_private,
     library_by_path, public_exported_declarations,
 };
+
+pub(super) struct ReachableCounts<'a> {
+    by_name: HashMap<&'a str, usize>,
+    by_qualified: HashMap<(&'a str, &'a str), usize>,
+    by_library: HashMap<(&'a str, &'a Path), usize>,
+    declarations_per_line: HashMap<(&'a Path, usize), usize>,
+}
+
+impl ReachableCounts<'_> {
+    pub(super) fn reference_count(&self, name: &str) -> usize {
+        self.by_name.get(name).copied().unwrap_or(0)
+    }
+
+    pub(super) fn qualified_reference_count(&self, owner: &str, name: &str) -> usize {
+        self.by_qualified.get(&(owner, name)).copied().unwrap_or(0)
+    }
+
+    pub(super) fn dot_shorthand_reference_count(&self, name: &str) -> usize {
+        self.qualified_reference_count(DOT_SHORTHAND_QUALIFIER, name)
+    }
+
+    pub(super) fn private_library_reference_count(&self, name: &str, library: &Path) -> usize {
+        self.by_library.get(&(name, library)).copied().unwrap_or(0)
+    }
+
+    pub(super) fn declarations_on_line(&self, path: &Path, line: usize) -> usize {
+        self.declarations_per_line
+            .get(&(path, line))
+            .copied()
+            .unwrap_or(0)
+    }
+}
 
 impl SymbolIndex {
     /// Build a symbol index from parsed Dart files.
@@ -74,52 +106,58 @@ impl SymbolIndex {
         }
     }
 
-    pub(super) fn qualified_reference_count(
-        &self,
-        owner: &str,
-        name: &str,
+    pub(super) fn reachable_counts<'a>(
+        &'a self,
         reachable_files: &BTreeSet<PathBuf>,
-    ) -> usize {
-        self.qualified_references_by_name
-            .get(&(owner.to_owned(), name.to_owned()))
-            .map_or(0, |references| {
-                references
-                    .iter()
-                    .filter(|reference| reachable_files.contains(&reference.path))
-                    .count()
-            })
-    }
-
-    pub(super) fn dot_shorthand_reference_count(
-        &self,
-        name: &str,
-        reachable_files: &BTreeSet<PathBuf>,
-    ) -> usize {
-        self.qualified_reference_count(DOT_SHORTHAND_QUALIFIER, name, reachable_files)
-    }
-
-    pub(super) fn reference_count(&self, name: &str, reachable_files: &BTreeSet<PathBuf>) -> usize {
-        self.references_by_name.get(name).map_or(0, |references| {
-            references
+    ) -> ReachableCounts<'a> {
+        let reachable = reachable_files
+            .iter()
+            .map(PathBuf::as_path)
+            .collect::<HashSet<_>>();
+        let mut by_name = HashMap::with_capacity(self.references_by_name.len());
+        let mut by_library = HashMap::new();
+        for (name, references) in &self.references_by_name {
+            let private = is_private(name);
+            let mut total = 0usize;
+            for reference in references {
+                if reachable.contains(reference.path.as_path()) {
+                    total += 1;
+                    if private {
+                        *by_library
+                            .entry((name.as_str(), self.library_path(&reference.path)))
+                            .or_insert(0) += 1;
+                    }
+                }
+            }
+            if total > 0 {
+                by_name.insert(name.as_str(), total);
+            }
+        }
+        let mut by_qualified = HashMap::new();
+        for ((qualifier, name), references) in &self.qualified_references_by_name {
+            let count = references
                 .iter()
-                .filter(|reference| reachable_files.contains(&reference.path))
-                .count()
-        })
-    }
-
-    pub(super) fn library_reference_count(
-        &self,
-        name: &str,
-        library: &Path,
-        reachable_files: &BTreeSet<PathBuf>,
-    ) -> usize {
-        self.references_by_name.get(name).map_or(0, |references| {
-            references
-                .iter()
-                .filter(|reference| reachable_files.contains(&reference.path))
-                .filter(|reference| self.library_path(&reference.path) == library)
-                .count()
-        })
+                .filter(|reference| reachable.contains(reference.path.as_path()))
+                .count();
+            if count > 0 {
+                by_qualified.insert((qualifier.as_str(), name.as_str()), count);
+            }
+        }
+        let mut declarations_per_line = HashMap::with_capacity(self.declarations.len());
+        for declaration in &self.declarations {
+            *declarations_per_line
+                .entry((
+                    declaration.path.as_path(),
+                    declaration.declaration.location.line,
+                ))
+                .or_insert(0) += 1;
+        }
+        ReachableCounts {
+            by_name,
+            by_qualified,
+            by_library,
+            declarations_per_line,
+        }
     }
 
     pub(super) fn library_path<'a>(&'a self, path: &'a Path) -> &'a Path {
@@ -131,5 +169,55 @@ impl SymbolIndex {
     pub(super) fn is_public_export(&self, path: &Path, name: &str) -> bool {
         self.public_exports
             .contains(&(path.to_path_buf(), name.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan_project;
+
+    #[test]
+    fn reachable_counts_match_reachable_public_private_and_qualified_refs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!(
+            "dart-decimate-reachable-counts-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lib"))?;
+        std::fs::write(dir.join("pubspec.yaml"), "name: sample\n")?;
+        std::fs::write(
+            dir.join("lib/a.dart"),
+            "enum Kind { first }\nvoid _secret() {}\nvoid shared() { _secret(); final a = Kind.first; final Kind b = .first; }\n",
+        )?;
+        std::fs::write(
+            dir.join("lib/b.dart"),
+            "import 'a.dart';\nvoid _secret() {}\nvoid callB() { shared(); _secret(); }\n",
+        )?;
+        std::fs::write(
+            dir.join("lib/dead.dart"),
+            "import 'a.dart';\nvoid _secret() {}\nvoid unused() { shared(); _secret(); final c = Kind.first; }\n",
+        )?;
+
+        let project = scan_project(&dir)?;
+        let index = SymbolIndex::from_project(&project);
+        let lib_a = normalize_against(&project.root, &project.root.join("lib/a.dart"));
+        let lib_b = normalize_against(&project.root, &project.root.join("lib/b.dart"));
+        let dead = normalize_against(&project.root, &project.root.join("lib/dead.dart"));
+        let reachable = BTreeSet::from([lib_a.clone(), lib_b.clone()]);
+        let counts = index.reachable_counts(&reachable);
+
+        assert_eq!(counts.reference_count("shared"), 1);
+        assert_eq!(counts.reference_count("missing"), 0);
+        assert_eq!(counts.qualified_reference_count("Kind", "first"), 1);
+        assert_eq!(counts.dot_shorthand_reference_count("first"), 1);
+        assert_eq!(counts.private_library_reference_count("_secret", &lib_a), 1);
+        assert_eq!(counts.private_library_reference_count("_secret", &lib_b), 1);
+        assert_eq!(counts.private_library_reference_count("_secret", &dead), 0);
+        assert_eq!(counts.declarations_on_line(&lib_a, 1), 1);
+        assert_eq!(counts.declarations_on_line(&lib_a, 99), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

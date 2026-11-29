@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 use crate::generated::is_generated_dart_path;
 use crate::graph::normalize_against;
@@ -13,6 +14,69 @@ use super::{
     DuplicateExport, IndexedDeclaration, PrivateTypeLeak, SymbolIndex, UnusedExport, UnusedMember,
 };
 
+struct DeclarationLookup<'a> {
+    by_decl: HashMap<&'a Path, HashMap<&'a str, Vec<&'a IndexedDeclaration>>>,
+    types_by_library: HashMap<&'a Path, HashMap<&'a str, Vec<&'a IndexedDeclaration>>>,
+}
+
+impl<'a> DeclarationLookup<'a> {
+    fn build(index: &'a SymbolIndex) -> Self {
+        let mut by_decl: HashMap<&'a Path, HashMap<&'a str, Vec<&'a IndexedDeclaration>>> =
+            HashMap::new();
+        let mut types_by_library: HashMap<&'a Path, HashMap<&'a str, Vec<&'a IndexedDeclaration>>> =
+            HashMap::new();
+        for candidate in &index.declarations {
+            by_decl
+                .entry(candidate.path.as_path())
+                .or_default()
+                .entry(candidate.declaration.name.as_str())
+                .or_default()
+                .push(candidate);
+            if is_type_declaration(candidate.declaration.kind) {
+                types_by_library
+                    .entry(index.library_path(&candidate.path))
+                    .or_default()
+                    .entry(candidate.declaration.name.as_str())
+                    .or_default()
+                    .push(candidate);
+            }
+        }
+        Self {
+            by_decl,
+            types_by_library,
+        }
+    }
+
+    fn top_level_identity(
+        &self,
+        project: &ScannedProject,
+        index: &SymbolIndex,
+        path: &Path,
+        kind: DeclarationKind,
+        name: &str,
+        line: usize,
+    ) -> Option<SemanticIdentity> {
+        let path = normalize_against(&project.root, path);
+        let candidates = self.by_decl.get(path.as_path())?.get(name)?;
+        let mut matched = candidates.iter().copied().filter(|candidate| {
+            candidate.declaration.kind == kind
+                && (line == 0 || candidate.declaration.location.line == line)
+        });
+        let first = matched.next()?;
+        if matched.next().is_some() {
+            return None;
+        }
+        Some(indexed_identity(project, index, first))
+    }
+
+    fn library_types(&self, library: &Path, name: &str) -> &[&'a IndexedDeclaration] {
+        self.types_by_library
+            .get(library)
+            .and_then(|by_name| by_name.get(name))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
 pub(super) fn semantic_report(
     project: &ScannedProject,
     index: &SymbolIndex,
@@ -24,16 +88,18 @@ pub(super) fn semantic_report(
     if project.files.is_empty() {
         return SemanticReport::default();
     }
+    let lookup = DeclarationLookup::build(index);
     let mut reasons = project_omission_reasons(project);
     let mut evidence = finding_evidence(
         project,
         index,
+        &lookup,
         unused_exports,
         unused_members,
         private_type_leaks,
         duplicate_exports,
     );
-    let mut type_couplings = type_couplings(project, index, &mut reasons);
+    let mut type_couplings = type_couplings(project, index, &lookup, &mut reasons);
     evidence.sort_by(|left, right| {
         (&left.subject, left.decision).cmp(&(&right.subject, right.decision))
     });
@@ -61,6 +127,7 @@ pub(super) fn semantic_report(
 fn finding_evidence(
     project: &ScannedProject,
     index: &SymbolIndex,
+    lookup: &DeclarationLookup<'_>,
     unused_exports: &[UnusedExport],
     unused_members: &[UnusedMember],
     private_type_leaks: &[PrivateTypeLeak],
@@ -68,7 +135,7 @@ fn finding_evidence(
 ) -> Vec<SemanticEvidence> {
     let mut evidence = Vec::new();
     for unused in unused_exports {
-        if let Some(subject) = top_level_identity(
+        if let Some(subject) = lookup.top_level_identity(
             project,
             index,
             &unused.path,
@@ -93,7 +160,7 @@ fn finding_evidence(
         )));
     }
     for leak in private_type_leaks {
-        if let Some(subject) = top_level_identity(
+        if let Some(subject) = lookup.top_level_identity(
             project,
             index,
             &leak.path,
@@ -110,7 +177,7 @@ fn finding_evidence(
     }
     for duplicate in duplicate_exports {
         for declaration in &duplicate.declarations {
-            if let Some(subject) = top_level_identity(
+            if let Some(subject) = lookup.top_level_identity(
                 project,
                 index,
                 &declaration.path,
@@ -132,6 +199,7 @@ fn finding_evidence(
 fn type_couplings(
     project: &ScannedProject,
     index: &SymbolIndex,
+    lookup: &DeclarationLookup<'_>,
     reasons: &mut BTreeSet<SemanticOmissionReason>,
 ) -> Vec<SemanticTypeCoupling> {
     let mut couplings = Vec::new();
@@ -139,7 +207,7 @@ fn type_couplings(
         let path = normalize_against(&project.root, &file.path);
         let library = index.library_path(&path);
         for reference in &file.signature_references {
-            let Some(source) = top_level_identity(
+            let Some(source) = lookup.top_level_identity(
                 project,
                 index,
                 &path,
@@ -153,16 +221,8 @@ fn type_couplings(
             if !index.is_public_export(&path, &reference.declaration) {
                 continue;
             }
-            let targets = index
-                .declarations
-                .iter()
-                .filter(|candidate| {
-                    index.library_path(&candidate.path) == library
-                        && candidate.declaration.name == reference.name
-                        && is_type_declaration(candidate.declaration.kind)
-                })
-                .collect::<Vec<_>>();
-            let [target] = targets.as_slice() else {
+            let targets = lookup.library_types(library, &reference.name);
+            let [target] = targets else {
                 if targets.len() > 1 {
                     reasons.insert(SemanticOmissionReason::AmbiguousOwner);
                 }
@@ -209,31 +269,6 @@ fn project_omission_reasons(project: &ScannedProject) -> BTreeSet<SemanticOmissi
         }
     }
     reasons
-}
-
-fn top_level_identity(
-    project: &ScannedProject,
-    index: &SymbolIndex,
-    path: &std::path::Path,
-    kind: DeclarationKind,
-    name: &str,
-    line: usize,
-) -> Option<SemanticIdentity> {
-    let path = normalize_against(&project.root, path);
-    let candidates = index
-        .declarations
-        .iter()
-        .filter(|candidate| {
-            candidate.path == path
-                && candidate.declaration.kind == kind
-                && candidate.declaration.name == name
-                && (line == 0 || candidate.declaration.location.line == line)
-        })
-        .collect::<Vec<_>>();
-    let [candidate] = candidates.as_slice() else {
-        return None;
-    };
-    Some(indexed_identity(project, index, candidate))
 }
 
 fn indexed_identity(
