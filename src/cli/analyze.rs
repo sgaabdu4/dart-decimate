@@ -621,30 +621,50 @@ mod tests {
             ],
             &mut second,
         )?;
+        assert_eq!(code_first, 1);
         assert_eq!(code_first, code_second);
         assert_eq!(first, second);
-        let text = String::from_utf8(first)?;
-        assert!(text.contains("dead.dart"));
-        assert!(text.contains("unusedFn"));
+        let parsed: serde_json::Value = serde_json::from_slice(&first)?;
+        assert_eq!(parsed["verdict"], "fail");
+        let findings = parsed["findings"]
+            .as_array()
+            .ok_or("missing findings array")?;
+        let summary: Vec<(&str, &str)> = findings
+            .iter()
+            .filter_map(|item| Some((item["kind"].as_str()?, item["path"].as_str()?)))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("dead-file", "lib/src/dead.dart"),
+                ("unused-export", "lib/src/used.dart"),
+            ]
+        );
+        assert!(
+            findings[1]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("unusedFn"))
+        );
 
         let missing_policy = dir
             .join("missing-policy.json")
             .to_string_lossy()
             .into_owned();
         let mut err_out = Vec::new();
-        assert!(
-            run_from(
-                [
-                    "dart-decimate",
-                    "check",
-                    "--policy-pack",
-                    &missing_policy,
-                    &root,
-                ],
-                &mut err_out,
-            )
-            .is_err()
-        );
+        let Err(err) = run_from(
+            [
+                "dart-decimate",
+                "check",
+                "--policy-pack",
+                &missing_policy,
+                &root,
+            ],
+            &mut err_out,
+        ) else {
+            return Err("missing policy pack should fail".into());
+        };
+        assert!(err.to_string().contains("missing-policy.json"));
+        assert_eq!(err_out, Vec::<u8>::new());
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
