@@ -1,0 +1,200 @@
+{
+  "schema_version": "dart-decimate.report.v1",
+  "kind": "combined",
+  "tool": "dart-decimate 0.0.81",
+  "command": "check",
+  "verdict": "fail",
+  "summary": {
+    "files": 3,
+    "edges": 1,
+    "unresolved_dependencies": 0,
+    "part_of_violations": 0,
+    "unused_dependencies": 0,
+    "unused_dev_dependencies": 0,
+    "dev_dependencies_in_production": 0,
+    "test_only_dependencies": 0,
+    "dependency_overrides": 0,
+    "unused_dependency_overrides": 0,
+    "misconfigured_dependency_overrides": 0,
+    "package_cycles": 0,
+    "unlisted_dependencies": 0,
+    "private_src_imports": 0,
+    "dead_files": 1,
+    "unused_exports": 1,
+    "unused_types": 0,
+    "private_type_leaks": 0,
+    "unused_enum_members": 0,
+    "unused_class_members": 0,
+    "outside_types_unread": 0,
+    "duplicate_exports": 0,
+    "route_collisions": 0,
+    "mixed_go_router_styles": 0,
+    "private_widget_classes": 0,
+    "widget_top_level_functions": 0,
+    "unused_widget_params": 0,
+    "unrendered_widgets": 0,
+    "missing_context_mounted_after_await": 0,
+    "code_duplications": 0,
+    "duplication_analyzed_lines": 5,
+    "duplicated_lines": 0,
+    "duplication_percentage_basis_points": 0,
+    "duplication_threshold_basis_points": 0,
+    "duplication_threshold_exceeded": false,
+    "quality_score": 100,
+    "health_files": 3,
+    "functions": 4,
+    "complex_functions": 0,
+    "large_functions": 0,
+    "raw_flutter_style_values": 0,
+    "near_duplicate_theme_tokens": 0,
+    "unused_theme_extension_tokens": 0,
+    "semantic_evidence": 1,
+    "type_couplings": 0,
+    "max_cyclomatic_complexity": 1,
+    "max_cognitive_complexity": 0,
+    "coverage_files": 0,
+    "coverage_gaps": 0,
+    "crap_functions": 0,
+    "max_crap_score": 0,
+    "file_scores": 0,
+    "hotspots": 0,
+    "refactoring_targets": 0,
+    "feature_flags": 0,
+    "feature_flag_occurrences": 0,
+    "security_candidates": 0,
+    "security_candidate_occurrences": 0,
+    "security_blind_spots": 0,
+    "attack_surface": 0,
+    "missing_entry_points": 0,
+    "cycles": 0,
+    "re_export_cycles": 0,
+    "boundary_violations": 0,
+    "boundary_coverage": 0,
+    "boundary_call_violations": 0,
+    "policy_violations": 0,
+    "missing_suppression_reasons": 0,
+    "findings": 2
+  },
+  "findings": [
+    {
+      "rule_id": "dart-decimate/dead-file",
+      "fingerprint": null,
+      "kind": "dead-file",
+      "severity": "error",
+      "message": "Dart file is unreachable from the configured entry points: lib/src/dead.dart",
+      "path": "lib/src/dead.dart",
+      "line": 1,
+      "column": 0,
+      "safe_to_delete": true,
+      "files": [],
+      "edge": null,
+      "actions": [
+        {
+          "action": "delete-file",
+          "type": "delete-file",
+          "description": "Delete the unreachable Dart file after confirming no dynamic entry point uses it",
+          "auto_fixable": true,
+          "command": "dart-decimate inspect --format json --file lib/src/dead.dart",
+          "argv": [
+            "dart-decimate",
+            "inspect",
+            "--format",
+            "json",
+            "--file",
+            "lib/src/dead.dart"
+          ],
+          "target_path": "lib/src/dead.dart"
+        }
+      ]
+    },
+    {
+      "rule_id": "dart-decimate/unused-export",
+      "fingerprint": null,
+      "kind": "unused-export",
+      "severity": "error",
+      "message": "Public top-level function is not referenced from reachable Dart files: unusedFn",
+      "path": "lib/src/used.dart",
+      "line": 2,
+      "column": 0,
+      "safe_to_delete": true,
+      "files": [],
+      "edge": null,
+      "actions": [
+        {
+          "action": "remove-declaration",
+          "type": "remove-declaration",
+          "description": "Remove this unused one-line top-level Dart declaration",
+          "auto_fixable": true,
+          "target_path": "lib/src/used.dart",
+          "target_symbol": "unusedFn",
+          "target_end_line": 2
+        },
+        {
+          "action": "trace-symbol",
+          "type": "trace-symbol",
+          "description": "Trace this symbol before removing it",
+          "auto_fixable": false,
+          "command": "dart-decimate inspect --format json --symbol lib/src/used.dart:unusedFn",
+          "argv": [
+            "dart-decimate",
+            "inspect",
+            "--format",
+            "json",
+            "--symbol",
+            "lib/src/used.dart:unusedFn"
+          ],
+          "target_path": "lib/src/used.dart",
+          "target_symbol": "unusedFn",
+          "suppression_comment": "// dart-decimate-ignore-next-line unused-export"
+        }
+      ]
+    }
+  ],
+  "clone_groups": [],
+  "complexity": [],
+  "large_functions": [],
+  "flutter_style": [],
+  "semantic": {
+    "completeness": "partial",
+    "reasons": [
+      "unsupported-syntax"
+    ],
+    "candidate_count": 1,
+    "processed_candidates": 1,
+    "omitted_candidates": 0,
+    "capacity": 16384,
+    "evidence": [
+      {
+        "subject": {
+          "library_uri": "lib/src/used.dart",
+          "path": "lib/src/used.dart",
+          "kind": "function",
+          "name": "unusedFn",
+          "start_line": 2,
+          "start_column": 0,
+          "end_line": 2
+        },
+        "decision": "retained-abstained",
+        "reasons": [
+          "unsupported-syntax"
+        ]
+      }
+    ],
+    "type_couplings": []
+  },
+  "file_scores": [],
+  "hotspots": [],
+  "refactoring_targets": [],
+  "threshold_overrides": [],
+  "feature_flags": [],
+  "security_candidates": [],
+  "security_blind_spots": [],
+  "attack_surface": [],
+  "next_steps": [
+    {
+      "id": "trace-unused-export",
+      "command": "dart-decimate trace-symbol --format json --symbol lib/src/used.dart:unusedFn",
+      "reason": "Trace the first unused export before deleting or suppressing it"
+    }
+  ]
+}

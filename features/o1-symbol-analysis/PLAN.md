@@ -39,6 +39,8 @@ Execution: One builder, this session; unit tests, full `cargo test --all-targets
 
 Parallelizing analysis passes could introduce nondeterminism only if passes mutated shared state or iterated hash maps in output order; every pass reads immutable `&ScannedProject` / `&Option<DeadCodeReport>` and produces independent owned reports in deterministic order, proven by byte-for-byte identical JSON output against `0.0.81`. Recovery: revert the commit.
 
+Review declined: Fail-fast policy test does not instrument whether rayon::join was entered :: Verified directly against `src/cli/analyze.rs:50-51` (`let policy_violations = analyze_project_policy(project, request)?;` executes and returns via `?` before `rayon::join` at line 57), and adding production test-only counters or hooks solely to observe internal call order violates `HE-YAGNI`.
+
 ## ux_reference
 
 N/A — CLI static analysis performance optimization; no UI changes and byte-for-byte identical JSON output.
