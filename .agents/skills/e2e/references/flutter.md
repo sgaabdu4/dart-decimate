@@ -18,7 +18,7 @@ flowchart TD
 ## Server registration
 
 - Trigger = any Flutter app (a `flutter` SDK dependency in `pubspec.yaml`). Hard Eng setup/update registers the `marionette` server as `dart run marionette_mcp@<pubspec.lock version>` when the lock records `marionette_flutter`, otherwise `dart run marionette_mcp@` (latest). No `dart pub global activate`. Registration alone drives nothing: the app binding below is still required.
-- Detection runs only when setup installs or an update applies a newer verified revision; existing MCP entries are preserved, so a written pin does not follow a later lock upgrade. After adding or upgrading `marionette_flutter`, edit the `marionette` entry in `.mcp.json` (and `.codex/config.toml`) by hand to the locked version.
+- Detection runs only when setup installs or an update applies a newer verified revision; existing MCP entries are preserved, so a written pin does not follow a later lock upgrade. After adding or upgrading `marionette_flutter`, edit the `marionette` entry in `.mcp.json`, `.codex/config.toml` and `.agents/mcp_config.json` by hand to the locked version.
 - Servers load at session start → start a new agent session after registration. Absent tools in the registering session are not a failed install.
 
 ## App binding
@@ -42,7 +42,7 @@ if (useMarionette) {
 
 ## Connect + drive
 
-- `flutter run` on the booted simulator/emulator, take the VM service URI from its output and pass the `ws://.../ws` form to `connect`. `connect` precedes every other tool.
+- `flutter run` on the booted simulator/emulator, take the VM service URI from its output, change its scheme to `ws`, end its path with `/ws`, and pass it to `connect`. `connect` precedes every other tool.
 - Drive with `get_interactive_elements` → `tap` (prefer `key`, then `identifier`, then `text`/`type`/`coordinates`), `enter_text`, `press_key`, `swipe`, `scroll_to`; read with `take_screenshots` and `get_logs` (needs a configured collector); `hot_reload`/`hot_restart` after code changes.
 - On iOS/Android the platform keyboard owns field editing → change a field's value with `enter_text`, not `press_key`.
 

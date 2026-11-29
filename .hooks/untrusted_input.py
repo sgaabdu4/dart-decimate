@@ -147,44 +147,67 @@ def json_listed(
     return updated
 
 
-def fallow_ignores_hooks(root: Path, changes: dict[str, str]) -> None:
-    """Keep Fallow from reporting Hard Eng's hidden .hooks declarations as unanalyzed source."""
-    pattern = ".hooks/**"
+def fallow_ignores_pattern(
+    root: Path, directory: Path, pattern: str, changes: dict[str, str]
+) -> None:
+    """Ensure the package's Fallow config ignores `pattern`."""
     names = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
-    name = next((name for name in names if (root / name).exists()), None)
-    if name is None:
-        changes[".fallowrc.json"] = json_file(root, {"ignorePatterns": [pattern]})
+    found = next(
+        (
+            candidate
+            for name in names
+            if (directory / name).exists()
+            or str((directory / name).relative_to(root)) in changes
+            for candidate in [directory / name]
+        ),
+        None,
+    )
+    if found is None:
+        key = (directory / ".fallowrc.json").relative_to(root).as_posix()
+        changes[key] = json_file(root, {"ignorePatterns": [pattern]})
         return
-    text = changes.get(name) or (root / name).read_text()
-    advice = f"{name}: add {pattern!r} to ignorePatterns, then rerun setup"
-    if name.endswith(".toml"):
+    key = found.relative_to(root).as_posix()
+    text = changes.get(key) or found.read_text()
+    advice = f"{key}: add {pattern!r} to ignorePatterns, then rerun setup"
+    if found.suffix == ".toml":
         if pattern not in text:
             raise ValueError(advice)
         return
-    config = jsonc_config(name, text)
+    config = jsonc_config(key, text)
     if "extends" in config and "ignorePatterns" not in config:
         raise ValueError(f"{advice}; a local list replaces the inherited one")
-    updated = json_listed(name, text, "ignorePatterns", pattern, [])
+    updated = json_listed(key, text, "ignorePatterns", pattern, [])
     if updated is not None:
-        changes[name] = updated
+        changes[key] = updated
+
+
+def fallow_ignores_hooks(root: Path, changes: dict[str, str]) -> None:
+    """Keep Fallow from reporting Hard Eng's hidden .hooks declarations as unanalyzed source."""
+    fallow_ignores_pattern(root, root, ".hooks/**", changes)
 
 
 BIOME_IGNORES = ("!.hooks", "!.hard-eng", "!coverage")
 
 
 def biome_entries(root: Path, changes: dict[str, str]) -> tuple[str, ...]:
-    """The Hard Eng entries of files.includes: the hook folders and the report folder of each package."""
+    """The Hard Eng entries of files.includes: the hook folders, nested Deno packages and report folders."""
     try:
         gates = json.loads(
             changes.get("hard-eng.gates.json")
             or (root / "hard-eng.gates.json").read_text()
         )
-        paths = [group["path"] for group in gates["packages"]]
+        packages = gates["packages"]
     except (OSError, ValueError, TypeError, KeyError):
         return BIOME_IGNORES
-    folders = (PurePosixPath(path).as_posix() for path in paths)
-    reports = (f"!{folder}/coverage" for folder in folders if folder != ".")
-    return tuple(dict.fromkeys((*BIOME_IGNORES, *reports)))
+    folders = [PurePosixPath(group["path"]).as_posix() for group in packages]
+    reports = [f"!{folder}/coverage" for folder in folders if folder != "."]
+    deno = [
+        f"!{PurePosixPath(group['path']).as_posix()}"
+        for group in packages
+        if group.get("language") == "deno"
+        and PurePosixPath(group["path"]).as_posix() != "."
+    ]
+    return tuple(dict.fromkeys((*BIOME_IGNORES, *reports, *deno)))
 
 
 def closing(text: str, start: int) -> int:
@@ -778,8 +801,65 @@ def declared_config(root: Path, target: Path, changes: dict[str, str]) -> None:
         changes[name] = updated
 
 
+def _inherited_ts_excludes(
+    path: Path, seen: frozenset[Path] = frozenset()
+) -> list[str] | None:
+    if path in seen or not path.is_file():
+        return None
+    config = jsonc_config(str(path), path.read_text())
+    raw_exc = config.get("exclude")
+    if isinstance(raw_exc, list):
+        return [item for item in raw_exc if isinstance(item, str)]
+    if "extends" not in config:
+        return None
+    bases = extended(path.parent, config["extends"])
+    if not bases:
+        return None
+    for base in reversed(bases):
+        inherited = _inherited_ts_excludes(base, seen | {path})
+        if inherited is not None:
+            return [
+                Path(os.path.relpath(base.parent / item, path.parent)).as_posix()
+                for item in inherited
+            ]
+    return None
+
+
+def _inherited_ts_outdir(path: Path, seen: frozenset[Path] = frozenset()) -> str | None:
+    if path in seen or not path.is_file():
+        return None
+    config = jsonc_config(str(path), path.read_text())
+    opts = config.get("compilerOptions")
+    if isinstance(opts, dict) and isinstance(out_dir := opts.get("outDir"), str):
+        return out_dir
+    if "extends" not in config:
+        return None
+    bases = extended(path.parent, config["extends"])
+    if not bases:
+        return None
+    for base in reversed(bases):
+        out = _inherited_ts_outdir(base, seen | {path})
+        if out is not None:
+            return Path(os.path.relpath(base.parent / out, path.parent)).as_posix()
+    return None
+
+
+def _default_ts_excludes(config: Path) -> list[str]:
+    inherited = _inherited_ts_excludes(config)
+    if inherited is not None:
+        return inherited
+    defaults = ["node_modules", "bower_components", "jspm_packages"]
+    if (out_dir := _inherited_ts_outdir(config)) and out_dir not in defaults:
+        defaults.append(out_dir)
+    return defaults
+
+
 def typescript_config(
-    root: Path, directory: Path, sources: list[str], changes: dict[str, str]
+    root: Path,
+    directory: Path,
+    sources: list[str],
+    changes: dict[str, str],
+    exclude: list[str] | tuple[str, ...] = (),
 ) -> None:
     """Write or extend the package tsconfig so it compiles the untrusted-input declarations."""
     target = directory / "tsconfig.json"
@@ -797,10 +877,29 @@ def typescript_config(
             changes[name] = text.replace(f'"{declarations}"', "", 1)
         for config in configs:
             declared_config(root, config, changes)
+            if not exclude:
+                continue
+            default_exc = _default_ts_excludes(config)
+            for child in exclude:
+                config_name = str(config.relative_to(root))
+                rel_child = Path(
+                    os.path.relpath(directory / child, config.parent)
+                ).as_posix()
+                current = changes.get(config_name) or config.read_text()
+                updated = json_listed(
+                    config_name, current, "exclude", rel_child, default_exc
+                )
+                if updated is not None:
+                    changes[config_name] = updated
     else:
         options = {"strict": True, "allowJs": True, "checkJs": True, "noEmit": True}
         include = [*sources, "test", "tests", declarations]
-        config = {"compilerOptions": options, "include": include}
-        changes[name] = json_file(root, config)
+        generated: dict[str, object] = {
+            "compilerOptions": options,
+            "include": include,
+        }
+        if exclude:
+            generated["exclude"] = list(exclude)
+        changes[name] = json_file(root, generated)
     if directory == root:
         fallow_ignores_hooks(root, changes)

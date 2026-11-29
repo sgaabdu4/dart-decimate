@@ -102,25 +102,33 @@ LANGUAGES = {
     "pyproject.toml": "python",
     "package.json": "javascript",
     "pubspec.yaml": "dart",
+    "deno.json": "deno",
+    "deno.jsonc": "deno",
 }
 LOCKFILES = {
     "python": ("uv.lock", "poetry.lock"),
     "javascript": ("bun.lock",),
     "dart": ("pubspec.lock",),
+    "deno": ("deno.lock",),
 }
 
 
 def package_manifests(root: Path, files: list[Path]) -> set[tuple[str, str]]:
+    from deno_setup import filter_deno_manifests
+
     candidates = [path for path in files if path.name in LANGUAGES]
     generated = generated_sources(
         root, [str(path.relative_to(root)) for path in candidates]
     )
-    manifests = [
-        path
-        for path in candidates
-        if ".agents" not in path.relative_to(root).parts
-        and str(path.relative_to(root)) not in generated
-    ]
+    manifests = filter_deno_manifests(
+        [
+            path
+            for path in candidates
+            if ".agents" not in path.relative_to(root).parts
+            and str(path.relative_to(root)) not in generated
+        ],
+        root,
+    )
     return {
         (str(path.parent.relative_to(root)), LANGUAGES[path.name])
         for path in manifests
@@ -133,6 +141,11 @@ def fixture_manifest(root: Path, manifest: Path, manifests: list[Path]) -> bool:
     from project_setup import workspace_matches, workspace_members
 
     directory, language = manifest.parent, LANGUAGES[manifest.name]
+    matcher = workspace_matches
+    if language == "deno":
+        from deno_setup import deno_workspace_matches
+
+        matcher = deno_workspace_matches
     return (
         nonproduction_source(manifest.relative_to(root))
         and not any((directory / name).exists() for name in LOCKFILES[language])
@@ -140,7 +153,7 @@ def fixture_manifest(root: Path, manifest: Path, manifests: list[Path]) -> bool:
             owner != manifest
             and owner.name == manifest.name
             and directory.is_relative_to(owner.parent)
-            and workspace_matches(
+            and matcher(
                 str(directory.relative_to(owner.parent)),
                 workspace_members(owner.parent, language),
             )
@@ -260,7 +273,9 @@ def validate_shards(gate: Gate) -> None:
         raise ValueError(f"{gate['name']}: shards must be 2 to 16 on a tests gate")
 
 
-def validate_gate(gate: Gate, directory: Path, report_paths: set[Path]) -> None:
+def validate_gate(
+    gate: Gate, directory: Path, report_paths: set[Path], language: str | None = None
+) -> None:
     if (
         not isinstance(gate, dict)
         or not isinstance(gate.get("name"), str)
@@ -314,6 +329,9 @@ def validate_gate(gate: Gate, directory: Path, report_paths: set[Path]) -> None:
     from rust_settings import validate_rust_command
 
     validate_rust_command(parts)
+    from deno_setup import validate_deno_command
+
+    validate_deno_command(command, gate.get("role"), directory, language)
     validate_named_output(gate, command, directory, report)
 
 
@@ -438,7 +456,7 @@ def runs_checks(root: Path, base: str, name: str) -> bool:
         (".hooks/", ".agents/skills/he/")
     ):
         return True
-    if not name.startswith(".github/"):
+    if not name.startswith((".github/", ".gitlab/")) and name != ".gitlab-ci.yml":
         return False
     blob = f"{base}:{name}"
     text = subprocess.run(
@@ -489,6 +507,22 @@ def packages_for(
     return selected
 
 
+def shared_for(root: Path, shared: Group, names: set[str]) -> Group:
+    """No package reads the change: documentation keeps the secret scan alone; any other file runs every shared check."""
+    from plans import is_documentation, is_plan_capture, plan_folders
+
+    folders = plan_folders(root)
+    if all(
+        is_documentation(Path(name))
+        or is_plan_capture(name, folders)
+        or is_workflow(name)
+        for name in names
+    ):
+        return shared_only(shared, names)
+    print("No package reads this change; running the shared checks.")
+    return shared
+
+
 def affected_groups(
     root: Path,
     groups: list[Group],
@@ -513,7 +547,7 @@ def affected_groups(
         print("Checking every package: " + selected)
         return groups
     if not selected:
-        return [shared_only(groups[-1], names)]
+        return [shared_for(root, groups[-1], names)]
     if not dependents:
         print("Pre-push leaves dependents of changed packages to CI.")
         selected = cycle_members(packages, by_path, selected)
@@ -639,6 +673,14 @@ def validate_group(root: Path, group: Group, report_paths: set[Path]) -> int:
         },
         "dart": {"format", "types", "tests", "dead-code-duplicates", "boundaries"},
         "swift": {"format-lint", "tests", "duplicates"},
+        "deno": {
+            "format",
+            "lint",
+            "types",
+            "typing-style",
+            "tests",
+            "duplicates",
+        },
     }.get(group.get("language", ""), set())
     roles = {gate.get("role", "") for gate in group["checks"] if isinstance(gate, dict)}
     if group.get("language") == "dart" and any(
@@ -659,7 +701,7 @@ def validate_group(root: Path, group: Group, report_paths: set[Path]) -> int:
     for index, gate in enumerate(group["checks"]):
         command = scripts[index] if scripts else gate["command"]
         require_role_tool(group.get("language", ""), gate, command)
-        validate_gate(gate, directory, report_paths)
+        validate_gate(gate, directory, report_paths, group.get("language"))
     validate_performance(group)
     return len(group["checks"])
 
@@ -751,6 +793,13 @@ def validate_required_checks(
         ): group
         for group in config["packages"]
     }
+    deno_shared_roles = {
+        gate.get("role", "")
+        for gate in config["shared"]
+        if isinstance(gate, dict)
+        and isinstance(gate.get("command"), list)
+        and gate["command"][:1] == ["deno"]
+    }
     for group in config["packages"]:
         validate_package_services(
             root,
@@ -759,7 +808,35 @@ def validate_required_checks(
             workspace_languages,
             shared_roles,
             config["packages"],
+            deno_shared_roles,
         )
+
+
+def _inherited_workspace_roles(
+    directory: Path,
+    language: str,
+    by_directory: dict[tuple[Path, str], Group],
+    shared_roles: set[str],
+) -> set[str]:
+    from project_setup import workspace_matches, workspace_members
+    from swift_setup import parent_roles
+
+    inherited = set(shared_roles)
+    if language == "deno":
+        from deno_setup import deno_workspace_matches
+
+        matcher = deno_workspace_matches
+    else:
+        matcher = workspace_matches
+    for owner in directory.parents:
+        parent = by_directory.get((owner, language))
+        if parent is not None and matcher(
+            str(directory.relative_to(owner)), workspace_members(owner, language)
+        ):
+            inherited.update(gate.get("role", "") for gate in parent["checks"])
+    if language == "swift":
+        inherited |= parent_roles(directory, by_directory)
+    return inherited
 
 
 def validate_package_services(
@@ -769,26 +846,24 @@ def validate_package_services(
     manifests: dict[str, str],
     shared_roles: set[str],
     package_groups: list[Group] | None = None,
+    deno_shared_roles: set[str] | None = None,
 ) -> None:
-    from project_setup import (
-        dependency_command,
-        workspace_matches,
-        workspace_members,
-    )
-    from swift_setup import parent_roles
+    from project_setup import dependency_command
 
     directory = (root / group["path"]).resolve()
     language = group.get("language") or manifests.get(str(Path(group["path"])), "")
     roles = {gate.get("role", "") for gate in group["checks"]}
-    inherited = set(shared_roles)
-    for owner in directory.parents:
-        parent = by_directory.get((owner, language))
-        if parent is not None and workspace_matches(
-            str(directory.relative_to(owner)), workspace_members(owner, language)
-        ):
-            inherited.update(gate.get("role", "") for gate in parent["checks"])
-    if language == "swift":
-        inherited |= parent_roles(directory, by_directory)
+    if language == "deno":
+        effective_shared = (
+            deno_shared_roles
+            if deno_shared_roles is not None and Path(group["path"]) == Path(".")
+            else set()
+        )
+    else:
+        effective_shared = shared_roles
+    inherited = _inherited_workspace_roles(
+        directory, language, by_directory, effective_shared
+    )
     required = {"lockfiles", "vulnerabilities"}
     if language in LANGUAGES.values():
         required.add("freshness")

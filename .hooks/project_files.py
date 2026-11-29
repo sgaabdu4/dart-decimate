@@ -7,6 +7,7 @@ import sys
 import threading
 from collections.abc import Callable, Container, Generator, Iterable
 from contextlib import contextmanager
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -19,6 +20,7 @@ INSTALL_LOCKS = {
     "bun": "bun.lock",
     "dart": "pubspec.lock",
     "flutter": "pubspec.lock",
+    "deno": "deno.lock",
 }
 INSTALL_STEP = "run the project's install to write the file, "
 KINDS = {".toml": "TOML", ".yaml": "YAML", ".yml": "YAML"}
@@ -171,7 +173,12 @@ def group_locks(root: Path, groups: Iterable["Group"]) -> Generator[Path]:
         for check in group["checks"]:
             name = INSTALL_LOCKS.get(check["command"][0])
             if check.get("role") == "lockfiles" and name:
-                yield root / group["path"] / name
+                directory = root / group["path"]
+                if name == "deno.lock":
+                    from deno_setup import deno_workspace_root
+
+                    directory = deno_workspace_root(directory, root)
+                yield directory / name
 
 
 def ignored_text(relative: object, step: str) -> str:
@@ -298,4 +305,16 @@ def biome_formatters(
     return (
         {**formatter, **config.get("formatter", {})},
         {**own, **config.get("json", {}).get("formatter", {})},
+    )
+
+
+def workspace_matches(relative: str, members: list[str]) -> bool:
+    return any(
+        fnmatchcase(relative, pattern)
+        for pattern in members
+        if not pattern.startswith("!")
+    ) and not any(
+        fnmatchcase(relative, pattern[1:])
+        for pattern in members
+        if pattern.startswith("!")
     )

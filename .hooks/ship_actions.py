@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path, PurePosixPath
 from xml.parsers.expat import ExpatError
 
@@ -26,7 +26,7 @@ from process_group import (
     policy_at,
     report_gate_edits,
 )
-from ship_record import SETTING_NAMES
+from ship_record import SETTING_NAMES, forget_ship, record_ship
 from shipping import (
     PendingCheck,
     Shipment,
@@ -40,10 +40,11 @@ from shipping import (
     load_policy,
     merge_settings,
     pushed_policy,
+    reading_newer_policy_keys,
     verify,
 )
 from submodules import update_submodules
-from tool_setup import TOOL_OWNER, temporary_root
+from tool_setup import DART_CACHE, TOOL_OWNER, temporary_root
 from update import require_current
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -137,9 +138,12 @@ def stop_number(code: int) -> int | None:
     )
 
 
+STOP_MARK = "the pre-push check was stopped by"
+
+
 def stopped_line(number: int) -> str:
     return (
-        f"Hard Eng: the pre-push check was stopped by {signal.Signals(number).name} "
+        f"Hard Eng: {STOP_MARK} {signal.Signals(number).name} "
         "before it finished. The stop is not a fault in the project, and neither is "
         "a gate that the stop ended. Fix any other failure printed above, then run "
         "the push again."
@@ -335,6 +339,7 @@ def link_local_files(root: Path, checkout: Path) -> None:
 
 
 COMPILED_HOOKS = "!! .hooks/__pycache__/"
+PROOF_FOLDER = "!! .hard-eng/"
 
 
 def placed_by_hard_eng(root: Path, checkout: Path) -> set[str]:
@@ -403,6 +408,9 @@ def snapshot(
             environment[TOOL_OWNER] = os.pathsep.join(
                 [str(checkout.resolve()), str(root.resolve())]
             )
+            dart_cache = str(Path(temporary) / "dart-cache")
+            environment[DART_CACHE] = dart_cache
+            environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
             if prepare:
                 prepare_checkout(root, checkout, environment)
             yield checkout
@@ -514,12 +522,22 @@ def push_check(runner: str, base: str | None, quick: bool) -> list[str]:
 
 
 def warn_ssh(root: Path) -> None:
+    from forge import GITLAB_SSH_PREFIX
+
     with suppress(ShippingError):
-        if GITHUB_SSH_PREFIX.match(git(root, "remote", "get-url", "--push", "origin")):
+        remote = git(root, "remote", "get-url", "--push", "origin")
+        if GITHUB_SSH_PREFIX.match(remote):
             print(
                 "Hard Eng: origin pushes to GitHub over SSH, which can drop the idle "
                 "connection while these checks run (push exit 141 after they pass). "
                 "Switch to HTTPS: git remote set-url origin https://github.com/<owner>/<repo>.git",
+                flush=True,
+            )
+        elif GITLAB_SSH_PREFIX.match(remote):
+            print(
+                "Hard Eng: origin pushes to GitLab over SSH, which can drop the idle "
+                "connection while these checks run (push exit 141 after they pass). "
+                "Switch to HTTPS: git remote set-url origin https://<host>/<group>/<repo>.git",
                 flush=True,
             )
 
@@ -677,6 +695,23 @@ def kept_groups(kept: list[str]) -> list[str]:
     return list(dict.fromkeys("".join(name.partition("/")[:2]) for name in kept))
 
 
+def other_proof_files(target: Path) -> list[str]:
+    """What `.hard-eng/` holds besides the proof, session and update files that Hard Eng writes; Git lists the ignored folder as one entry."""
+    from update_runner import FAILURE_FILE, LOG_FILE, RESULT_FILE
+
+    own = {
+        "browser",
+        "sessions",
+        "failures.json",
+        *(Path(name).name for name in (FAILURE_FILE, LOG_FILE, RESULT_FILE)),
+    }
+    return [
+        f".hard-eng/{path.name}"
+        for path in sorted((target / ".hard-eng").iterdir())
+        if path.name not in own
+    ]
+
+
 def unchanged_checkout(shipment: Shipment) -> None:
     target = shipment.root.resolve()
     index_lock = Path(git(target, "rev-parse", "--git-path", "index.lock").strip())
@@ -696,8 +731,11 @@ def unchanged_checkout(shipment: Shipment) -> None:
     kept = [
         line[3:]
         for line in status.splitlines()
-        if line not in own | {COMPILED_HOOKS} and not line.startswith(folders)
+        if line not in own | {COMPILED_HOOKS, PROOF_FOLDER}
+        and not line.startswith(folders)
     ]
+    if PROOF_FOLDER in status.splitlines():
+        kept += other_proof_files(target)
     for folder in folders:
         kept += changed_copies(main, target, folder[3:])
     if kept:
@@ -711,6 +749,33 @@ def unchanged_checkout(shipment: Shipment) -> None:
         )
     if git(target, "rev-parse", "HEAD").strip() != shipment.head_sha:
         raise ValueError("Cleanup preserves commits added after the verified PR")
+
+
+SUBMODULE_STATUS = re.compile(r"^(.)[0-9a-f]+ (.+?)(?: \(.*\))?$")
+
+
+def submodule_work(target: Path) -> list[str]:
+    """Each initialized submodule that holds work no remote has: a moved commit, a local branch commit, a stash, or untracked or ignored files. A shallow clone has no remote ref for the recorded commit, so that commit is not tested against the remotes."""
+    kept = []
+    for line in git(target, "submodule", "status", "--recursive").splitlines():
+        found = SUBMODULE_STATUS.match(line)
+        if found is None or found[1] == "-":
+            continue
+        inner = target / found[2]
+        if (
+            found[1] != " "
+            or git(inner, "rev-list", "--branches", "--not", "--remotes").strip()
+            or git(inner, "stash", "list").strip()
+            or git(
+                inner,
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignored=matching",
+            ).strip()
+        ):
+            kept.append(found[2])
+    return kept
 
 
 def cleanup_guard(coordinator: Path, shipment: Shipment) -> None:
@@ -733,12 +798,12 @@ def cleanup_guard(coordinator: Path, shipment: Shipment) -> None:
     if sum(record.get("branch") == branch for record in records) != 1:
         raise ValueError("Another worktree uses the task branch")
     unchanged_checkout(shipment)
-    if any(
-        not line.startswith("-")
-        for line in git(target, "submodule", "status", "--recursive").splitlines()
-    ):
+    if kept := submodule_work(target):
         raise ValueError(
-            "Cleanup preserves initialized submodules; use the repository's procedure"
+            "Cleanup preserves submodule work that no remote holds: "
+            + ", ".join(kept)
+            + ". In each, check out the recorded commit, push local commits, and "
+            "delete or move files and stashes that nobody needs. Then run cleanup again."
         )
     if shipment.branch == shipment.base or not shipment.merged_sha:
         raise ValueError("Cleanup requires a merged task branch, never the base")
@@ -806,6 +871,12 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
 
 def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> Shipment:
     """Merge the verified head, then prove the merged revision."""
+    from forge import is_gitlab_mr_url
+
+    if is_gitlab_mr_url(shipment.pr_url):
+        from gitlab_ship import merge_gitlab
+
+        return merge_gitlab(target, plan, shipment, method)
     if shipment.delivery_target == "PR":
         raise ValueError("The plan authorizes PR delivery, not merging")
     try:
@@ -867,6 +938,21 @@ def require_stage_options(
         )
 
 
+def pass_review(shipment: Shipment) -> None:
+    """Print the review line, then leave the record that `ship ready` passed for the merge hook."""
+    number = int(shipment.pr_url.rsplit("/", 1)[1])
+    forget_ship(shipment.root, number)
+    if note := shipping_note(shipment.root, shipment.head_sha):
+        print(note)
+    record_ship(
+        shipment.root,
+        number,
+        shipment.head_sha,
+        shipment.method,
+        shipment.delivery_target,
+    )
+
+
 def run(
     coordinator: Path,
     plan: str | None,
@@ -885,11 +971,10 @@ def run(
     proof_stage = "ready" if stage in {"ready", "merge"} else "delivered"
     if stage in {"ready", "merge"}:
         require_current(target)
-    shipment = verify(target, plan_path, pr_url, proof_stage)
-    if stage in {"ready", "merge"} and (
-        note := shipping_note(shipment.root, shipment.head_sha)
-    ):
-        print(note)
+    with reading_newer_policy_keys() if stage == "cleanup" else nullcontext():
+        shipment = verify(target, plan_path, pr_url, proof_stage)
+    if stage in {"ready", "merge"}:
+        pass_review(shipment)
     if shipment.rule_note:
         print(shipment.rule_note)
     bypassed = shipment.review_bypass

@@ -29,8 +29,10 @@ Stale = tuple[str, str, str]
 def fetch_json(url: str) -> object:
     import urllib.request
 
+    import https_open
+
     request = urllib.request.Request(url, headers={"User-Agent": "hard-eng-freshness"})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with https_open.open_https(request, timeout=60) as response:
         return json.load(response)
 
 
@@ -189,15 +191,24 @@ UPGRADES = {
     "bun": "bun update {recursive}--latest --minimum-release-age={age} {names}",
     "dart": f"dart {' '.join(PUB_UPGRADE)} {{names}}",
     "flutter": f"flutter {' '.join(PUB_UPGRADE)} {{names}}",
+    "deno": "deno update {recursive}--latest --min-dep-age=P2D {names}",
 }
 
 
 def stale_dependencies(
-    tool: str, text: str, fetch: Fetch, now: datetime
+    tool: str,
+    text: str,
+    fetch: Fetch,
+    now: datetime,
+    directory: Path | None = None,
 ) -> list[Stale]:
     cutoff = now - WAIT
     if tool == "bun":
         return bun_rows(text)
+    if tool == "deno":
+        from deno_setup import deno_stale
+
+        return deno_stale(text, fetch, cutoff, directory)
     if tool == "poetry":
         return poetry_rows(text)
     if tool in {"dart", "flutter"}:
@@ -327,7 +338,7 @@ def validate_freshness(
     now = now or datetime.now(UTC)
     tool = Path(gate["command"][0]).name
     try:
-        stale = stale_dependencies(tool, path.read_text(), fetch, now)
+        stale = stale_dependencies(tool, path.read_text(), fetch, now, directory)
     except OSError as error:
         raise ValueError(f"Registry unreachable: {error}") from error
     except (KeyError, TypeError, ValueError, AttributeError) as error:
@@ -344,12 +355,19 @@ def validate_freshness(
             print(f"{name} {target} needs a dependency that is not 2 days old yet")
         stale = [item for item in stale if item not in early]
     if stale:
-        names = " ".join(dict.fromkeys(name for name, _, _ in stale))
-        recursive = "-r " if "-r" in gate["command"] else ""
-        step = UPGRADES.get(tool, "").format(
-            recursive=recursive, names=names, age=RELEASE_AGE_SECONDS
-        )
-        step = f"Run `{step}` in a separate PR first (baseline repair)."
+        if tool == "deno":
+            from deno_setup import deno_freshness_step
+
+            step = deno_freshness_step(directory, gate["command"], stale)
+        else:
+            names = " ".join(dict.fromkeys(name for name, _, _ in stale))
+            recursive = "-r " if "-r" in gate["command"] else ""
+            step = (
+                UPGRADES.get(tool, "")
+                .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
+                .rstrip()
+            )
+            step = f"Run `{step}` in a separate PR first (baseline repair)."
         if tool == "uv":
             from uv_freshness import uv_steps
 

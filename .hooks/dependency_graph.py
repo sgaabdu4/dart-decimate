@@ -14,6 +14,7 @@ SOURCE_SUFFIXES = {
     "javascript": {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"},
     "dart": {".dart"},
     "swift": {".swift"},
+    "deno": {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"},
 }
 
 
@@ -140,12 +141,15 @@ def is_workflow(name: str) -> bool:
     }
 
 
+DOCS_ROLES = frozenset(("secrets-files", "secrets-history", "workflows", "ci-security"))
+
+
 def shared_only(shared: Group, names: set[str]) -> Group:
     """No package reads the change; workflow edits still need workflow linting."""
     roles = {"secrets-files", "secrets-history"}
     if any(name.startswith(".github/workflows/") for name in names):
         print("No package reads this change; running workflow and secret checks.")
-        roles |= {"workflows", "ci-security"}
+        roles |= DOCS_ROLES
     else:
         print("No package reads this change; running the secret scan only.")
     checks = [gate for gate in shared["checks"] if gate.get("role") in roles]
@@ -155,15 +159,16 @@ def shared_only(shared: Group, names: set[str]) -> Group:
 def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str]:
     """A file of another language than its group is also read by the nearest group above it of its own."""
     suffix = Path(name).suffix
-    language = next(
-        (key for key, kinds in SOURCE_SUFFIXES.items() if suffix in kinds), None
-    )
-    if language is None or by_path[nearest].get("language") == language:
+    nearest_language = by_path[nearest].get("language")
+    if nearest_language and suffix in SOURCE_SUFFIXES.get(nearest_language, ()):
+        return set()
+    languages = {key for key, kinds in SOURCE_SUFFIXES.items() if suffix in kinds}
+    if not languages or nearest_language in languages:
         return set()
     above = [
         path
         for path, group in by_path.items()
-        if group.get("language") == language
+        if group.get("language") in languages
         and path != nearest
         and Path(nearest).is_relative_to(path)
     ]
@@ -171,12 +176,25 @@ def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str
 
 
 def biome_children(
-    root: Path, group: Group, gate: Gate, groups: list[Group]
+    root: Path,
+    group: Group,
+    gate: Gate,
+    groups: list[Group],
+    all_groups: list[Group] | None = None,
 ) -> tuple[Path, ...]:
     command = gate["command"]
+    language = group.get("language")
+    if language == "deno" and gate.get("role") == "typing-style":
+        base = (root / group["path"]).resolve()
+        return tuple(
+            root / child["path"]
+            for child in (groups if all_groups is None else all_groups)
+            if child["path"] != group["path"]
+            and child.get("language") in {"deno", "javascript"}
+            and (root / child["path"]).resolve().is_relative_to(base)
+        )
     if (
-        group["path"] != "."
-        or group.get("language") != "javascript"
+        language != "javascript"
         or gate.get("role") not in {"format-lint", "focused-tests", "typing-style"}
         or gate.get("report")
         or command[:2] not in (["biome", "ci"], ["biome", "lint"])
@@ -187,11 +205,24 @@ def biome_children(
         )
     ):
         return ()
-    return tuple(
-        root / child["path"]
-        for child in child_groups(group, gate.get("role"), groups)
-        if any(
-            check.get("role") == gate.get("role") and check["command"] == command
-            for check in child["checks"]
-        )
+    base = (root / group["path"]).resolve()
+    js_children = (
+        [
+            root / child["path"]
+            for child in child_groups(group, gate.get("role"), groups)
+            if any(
+                check.get("role") == gate.get("role") and check["command"] == command
+                for check in child["checks"]
+            )
+        ]
+        if group["path"] == "."
+        else []
     )
+    deno_children = [
+        root / child["path"]
+        for child in (groups if all_groups is None else all_groups)
+        if child["path"] != group["path"]
+        and child.get("language") == "deno"
+        and (root / child["path"]).resolve().is_relative_to(base)
+    ]
+    return tuple(dict.fromkeys((*js_children, *deno_children)))

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -61,6 +61,7 @@ PACKAGES = {
     "lhci": "npm:@lhci/cli",
     "k6": "aqua:grafana/k6",
     "agent-browser": "npm:agent-browser",
+    "deno": "deno",
 }
 MANAGED_PYTHON_SCANNERS = {"ruff", "pyrefly", "vulture", "semgrep", "zizmor", "poetry"}
 ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
@@ -81,6 +82,14 @@ ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "dart": {"format": ("dart", "format"), "types": ("dart", "analyze")},
     "swift": {"format-lint": ("swift", "format", "lint")},
+    "deno": {
+        "lockfiles": ("deno", "install"),
+        "format": ("deno", "fmt"),
+        "lint": ("deno", "lint"),
+        "types": ("deno", "check"),
+        "typing-style": ("biome", "lint"),
+        "vulnerabilities": ("deno", "audit"),
+    },
     "shared": {
         "workflows": ("actionlint",),
         "ci-security": ("zizmor",),
@@ -103,6 +112,7 @@ MISE_LATEST = MISE_PACKAGE + "@latest"
 MISE_BINARY = Path("node_modules", MISE_PACKAGE, "bin/mise")
 CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
+DART_CACHE = "HARD_ENG_DART_CACHE"
 RESTARTED = "HARD_ENG_RESTARTED"
 VISIBLE_TEMP = Path("/tmp")
 HELD: list[IO[str]] = []
@@ -237,11 +247,33 @@ def uvx_scanner(command: list[str]) -> list[str]:
 
 
 def release_cutoff(now: datetime | None = None) -> str:
-    """Newest release time uvx may use, floored to the hour so uv's cache stays warm."""
+    """Newest release time uvx may use, floored to the UTC day so uv's cache stays warm."""
     moment = (now or datetime.now(UTC)) - timedelta(seconds=RELEASE_AGE_SECONDS)
-    return moment.replace(minute=0, second=0, microsecond=0).strftime(
+    return moment.replace(hour=0, minute=0, second=0, microsecond=0).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
+
+
+def scanner_uv_cache() -> Path:
+    """Dedicated uv cache for Hard Eng's managed uvx scanners."""
+    return shared_tool_folder() / "uv-cache"
+
+
+def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Point managed uvx scanners at Hard Eng's prunable cache outside CI."""
+    environment = dict(os.environ if base is None else base)
+    if "CI" not in environment and "UV_CACHE_DIR" not in environment:
+        environment["UV_CACHE_DIR"] = str(scanner_uv_cache())
+    return environment
+
+
+def command_uv_env(
+    command: list[str], base: Mapping[str, str] | None = None
+) -> dict[str, str] | None:
+    """Use Hard Eng's scanner uv cache when a managed command invokes uvx."""
+    if command[:1] == ["uvx"]:
+        return scanner_uv_env(base)
+    return None if base is None else dict(base)
 
 
 def managed_command(
@@ -258,6 +290,13 @@ def managed_command(
         tool = f"{command[0]}@{version or 'latest'}"
         wait = ["--exclude-newer", release_cutoff(now)]
         return ["uvx", *offline, *wait, tool, *command[1:]]
+    if command[:2] == ["dart", "analyze"] and not any(
+        argument == "--cache" or argument.startswith("--cache=")
+        for argument in command[2:]
+    ):
+        cache = os.environ.get(DART_CACHE)
+        if cache:
+            return ["dart", "analyze", f"--cache={cache}", *command[2:]]
     return command
 
 
@@ -296,11 +335,20 @@ def gate_scanner(group: Group, gate: Gate, scanner: str | None) -> str | None:
         "react": "react-doctor",
         "deployment": "trivy",
     }.get(gate.get("role", ""), scanner)
+    if (
+        gate.get("role") == "vulnerabilities"
+        and gate.get("command")
+        and Path(gate["command"][0]).name == "deno"
+        and "audit" in gate["command"][1:]
+    ):
+        return "deno-audit"
     return {
         ("python", "imports"): "import-linter",
         ("python", "dependencies"): "deptry",
         ("python", "duplicates"): "jscpd",
         ("swift", "duplicates"): "jscpd",
+        ("deno", "duplicates"): "jscpd",
+        ("deno", "vulnerabilities"): "deno-audit",
         ("dart", "dead-code-duplicates"): "dart-decimate",
         ("javascript", "dead-code-duplicates"): "fallow",
     }.get((group.get("language", ""), gate.get("role", "")), scanner)
@@ -352,6 +400,7 @@ def scanner_version(
             text=True,
             timeout=timeout,
             check=True,
+            env=scanner_uv_env(),
         )
     except (subprocess.SubprocessError, OSError):
         return None
@@ -365,16 +414,16 @@ def shared_tool_folder() -> Path:
 
 
 def scanner_store() -> Path:
-    """The file, shared by every checkout, that holds the versions of one cutoff hour."""
+    """The file, shared by every checkout, that holds the versions of one cutoff day."""
     shared = shared_tool_folder()
     return shared / "scanner-versions.json"
 
 
 def stored_scanner_versions(cutoff: str) -> dict[str, str]:
-    """The versions stored for this cutoff hour; none when the file is missing or old."""
+    """The versions stored for this cutoff day; none when the file is missing or old."""
     try:
         stored = json.loads(scanner_store().read_text())
-        versions = stored["versions"] if stored["cutoff"] == cutoff else {}
+        versions: object = stored["versions"] if stored["cutoff"] == cutoff else {}
     except (OSError, ValueError, KeyError, TypeError):
         return {}
     if not isinstance(versions, dict):
@@ -479,32 +528,57 @@ def temporary_root() -> Path:
 
 
 def checkout_storage(shared: Path) -> Path:
-    """This checkout's tool folder, held until exit; a push snapshot uses its owner's."""
+    """One shared local tool store held until exit; legacy per-checkout copies are pruned."""
     snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
     checkout = Path(owner) if snapshot == str(CHECKOUT) else CHECKOUT
-    import hashlib
-
-    checkouts = shared / "checkouts"
-    storage = checkouts / hashlib.sha256(str(checkout).encode()).hexdigest()[:16]
+    storage = shared / "shared"
     if not HELD:
         storage.mkdir(parents=True, exist_ok=True)
-        lock = (storage / "lock").open("a")
+        prune_tool_versions(storage)
+        lock = (storage / "use.lock").open("a")
         fcntl.flock(lock, fcntl.LOCK_SH)
         HELD.append(lock)
-        storage.mkdir(parents=True, exist_ok=True)
-        replace_file(storage / "checkout", str(checkout))
-        prune_checkouts(checkouts)
+        prune_checkouts(shared / "checkouts", checkout)
     return storage
 
 
-def prune_checkouts(checkouts: Path) -> None:
-    """Drop tool folders of deleted checkouts that no running check holds."""
+def prune_tool_versions(storage: Path) -> None:
+    """Drop older installed tool versions when no check holds the shared store."""
+    installs = storage / "mise/data/installs"
+    if not installs.is_dir():
+        return
+    with (storage / "use.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        for tool in installs.iterdir():
+            latest = tool / "latest"
+            if not latest.is_symlink() or not latest.exists():
+                continue
+            keep = latest.resolve()
+            for entry in tool.iterdir():
+                if (
+                    entry != latest
+                    and entry.is_dir()
+                    and not entry.is_symlink()
+                    and entry.resolve() != keep
+                ):
+                    shutil.rmtree(entry, ignore_errors=True)
+
+
+def prune_checkouts(checkouts: Path, current: Path | None = None) -> None:
+    """Drop legacy per-checkout tool folders of deleted or migrated checkouts that no running check holds."""
+    if not checkouts.is_dir():
+        return
+    migrated = current.resolve() if current is not None else None
     for path in checkouts.iterdir():
         try:
             owner = Path((path / "checkout").read_text())
+            keep = owner.exists() and (migrated is None or owner.resolve() != migrated)
         except OSError:
             continue
-        if owner.exists():
+        if keep:
             continue
         try:
             lock = (path / "lock").open("a")
@@ -529,33 +603,60 @@ def newest_launcher(launchers: Path) -> Path | None:
     )
 
 
+@contextmanager
+def held_launcher(launchers: Path) -> Generator[Path | None]:
+    """Hold LOCK_SH on the newest installed mise launcher so pruning cannot drop it."""
+    for _ in range(2):
+        launcher = newest_launcher(launchers)
+        if launcher is None:
+            yield None
+            return
+        launchers.mkdir(parents=True, exist_ok=True)
+        with (launchers / f"{launcher.name}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            if (launcher / MISE_BINARY).is_file():
+                yield launcher
+                return
+    yield None
+
+
 def use_installed_tools(
     batch: list[str], storage: Path, environment: dict[str, str], timeout: float
 ) -> bool:
     """Resolve already-installed tool versions without any network request."""
-    launcher = newest_launcher(storage / "mise-launcher")
-    if launcher is None:
-        return False
-    result = subprocess.run(
-        [str(launcher / MISE_BINARY), "--no-config", "env", "--json", *batch],
-        cwd=storage,
-        text=True,
-        timeout=timeout,
-        capture_output=True,
-        check=False,
-        env={**environment, "MISE_OFFLINE": "1", "MISE_NPM_PACKAGE_MANAGER": "bun"},
-    )
-    if result.returncode != 0 or "Failed to resolve tool version" in result.stderr:
-        return False
-    export_tool_paths(result.stdout, Path(environment["MISE_DATA_DIR"]))
-    return not broken_tools(batch, Path(environment["MISE_DATA_DIR"]), timeout)
+    with held_launcher(storage / "mise-launcher") as launcher:
+        if launcher is None:
+            return False
+        storage.mkdir(parents=True, exist_ok=True)
+        with (storage / "install.lock").open("a") as install:
+            fcntl.flock(install, fcntl.LOCK_SH)
+            result = subprocess.run(
+                [str(launcher / MISE_BINARY), "--no-config", "env", "--json", *batch],
+                cwd=storage,
+                text=True,
+                timeout=timeout,
+                capture_output=True,
+                check=False,
+                env={
+                    **environment,
+                    "MISE_OFFLINE": "1",
+                    "MISE_NPM_PACKAGE_MANAGER": "bun",
+                },
+            )
+            if (
+                result.returncode != 0
+                or "Failed to resolve tool version" in result.stderr
+            ):
+                return False
+            data_directory = Path(environment["MISE_DATA_DIR"])
+            export_tool_paths(result.stdout, data_directory)
+            return not broken_tools(batch, data_directory, timeout)
 
 
 def broken_tools(
     batch: list[str], data_directory: Path, timeout: float
-) -> dict[str, str]:
-    """Each installed npm tool that fails `--version`, such as a release published
-    without its platform binary, mapped to the reason."""
+) -> dict[str, tuple[str, str]]:
+    """Each installed npm tool that fails `--version`, mapped to `(version, reason)`."""
     names = {spec: name for name, spec in PACKAGES.items() if spec.startswith("npm:")}
     probes = {}
     for tool in batch:
@@ -592,7 +693,7 @@ def broken_tools(
         )
         # The executable sits in <installs>/<tool>/<version link>/bin.
         version = Path(executable).parents[1].resolve().name
-        broken[tool] = f"tool install broken: {name} {version} {reason}"
+        broken[tool] = (version, f"tool install broken: {name} {version} {reason}")
     return broken
 
 
@@ -629,56 +730,70 @@ def provision_latest(
     batch: list[str], storage: Path, environment: dict[str, str], timeout: float
 ) -> None:
     with mise_launcher(storage / "mise-launcher", environment, timeout) as mise:
-        environment["PATH"] = os.pathsep.join(
-            [str(mise.parent), environment.get("PATH", os.defpath)]
-        )
-        command = [
-            "env",
-            "MISE_NPM_PACKAGE_MANAGER=bun",
-            "MISE_PREFER_OFFLINE=false",
-            "MISE_USE_VERSIONS_HOST=false",
-            f"MISE_MINIMUM_RELEASE_AGE={RELEASE_AGE_SECONDS // 86400}d",
-            "mise",
-            "--no-config",
-        ]
-        for arguments in (["install", *batch], ["env", "--json", *batch]):
+        storage.mkdir(parents=True, exist_ok=True)
+        with (storage / "install.lock").open("a") as install:
+            fcntl.flock(install, fcntl.LOCK_EX)
+            _install_and_export(batch, storage, environment, mise, timeout)
+
+
+def _install_and_export(
+    batch: list[str],
+    storage: Path,
+    environment: dict[str, str],
+    mise: Path,
+    timeout: float,
+) -> None:
+    environment["PATH"] = os.pathsep.join(
+        [str(mise.parent), environment.get("PATH", os.defpath)]
+    )
+    command = [
+        "env",
+        "MISE_NPM_PACKAGE_MANAGER=bun",
+        "MISE_PREFER_OFFLINE=false",
+        "MISE_USE_VERSIONS_HOST=false",
+        f"MISE_MINIMUM_RELEASE_AGE={RELEASE_AGE_SECONDS // 86400}d",
+        "mise",
+        "--no-config",
+    ]
+    for arguments in (["install", *batch], ["env", "--json", *batch]):
+        result = run_mise(command, arguments, storage, environment, timeout)
+        if arguments[0] == "install" and GITHUB_DENIED in result.stderr:
+            # A cloud GitHub proxy refuses other repositories' release lists; mise's host mirrors them.
+            command[3] = "MISE_USE_VERSIONS_HOST=true"
             result = run_mise(command, arguments, storage, environment, timeout)
-            if arguments[0] == "install" and GITHUB_DENIED in result.stderr:
-                # A cloud GitHub proxy refuses other repositories' release lists; mise's host mirrors them.
-                command[3] = "MISE_USE_VERSIONS_HOST=true"
-                result = run_mise(command, arguments, storage, environment, timeout)
-            print(result.stderr, file=sys.stderr, end="")
-            result.check_returncode()
-            if "Failed to resolve tool version" in result.stderr:
-                raise ValueError(
-                    "Latest tool versions could not be resolved; retry provisioning"
-                )
-        data_directory = Path(environment["MISE_DATA_DIR"])
-        export_tool_paths(result.stdout, data_directory)
-        broken = broken_tools(batch, data_directory, timeout)
-        if not broken:
-            return
-        # An age-allowed release can lack its platform binary while a newer one fixes it.
-        print(
-            "Reinstall at the newest release: " + "; ".join(broken.values()),
-            file=sys.stderr,
-            flush=True,
-        )
-        names = [tool_name(tool) for tool in broken]
-        retry = [bun_age(name + "@latest", 0) for name in names]
-        command[4] = "MISE_MINIMUM_RELEASE_AGE=0"
-        for arguments in (
-            ["uninstall", "--all", *names],
-            ["install", *retry],
-            ["env", "--json", *retry],
-        ):
-            result = run_mise(command, arguments, storage, environment, timeout)
-            print(result.stderr, file=sys.stderr, end="")
-            result.check_returncode()
-        export_tool_paths(result.stdout, data_directory)
-        broken = broken_tools(retry, data_directory, timeout)
-        if broken:
-            raise ValueError("; ".join(broken.values()))
+        print(result.stderr, file=sys.stderr, end="")
+        result.check_returncode()
+        if "Failed to resolve tool version" in result.stderr:
+            raise ValueError(
+                "Latest tool versions could not be resolved; retry provisioning"
+            )
+    data_directory = Path(environment["MISE_DATA_DIR"])
+    export_tool_paths(result.stdout, data_directory)
+    broken = broken_tools(batch, data_directory, timeout)
+    if not broken:
+        return
+    # An age-allowed release can lack its platform binary while a newer one fixes it.
+    print(
+        "Reinstall at the newest release: "
+        + "; ".join(reason for _, reason in broken.values()),
+        file=sys.stderr,
+        flush=True,
+    )
+    remove = [f"{tool_name(tool)}@{version}" for tool, (version, _) in broken.items()]
+    retry = [bun_age(tool_name(tool) + "@latest", 0) for tool in broken]
+    command[4] = "MISE_MINIMUM_RELEASE_AGE=0"
+    for arguments in (
+        ["uninstall", *remove],
+        ["install", *retry],
+        ["env", "--json", *retry],
+    ):
+        result = run_mise(command, arguments, storage, environment, timeout)
+        print(result.stderr, file=sys.stderr, end="")
+        result.check_returncode()
+    export_tool_paths(result.stdout, data_directory)
+    broken = broken_tools(retry, data_directory, timeout)
+    if broken:
+        raise ValueError("; ".join(reason for _, reason in broken.values()))
 
 
 def bun_node(storage: Path, environment: dict[str, str]) -> None:
@@ -751,11 +866,12 @@ def export_tool_paths(output: str, data_directory: Path) -> None:
         environment.get("PATH"), str
     ):
         raise TypeError("Native tool setup did not return an executable PATH")
+    resolved_data = data_directory.resolve()
     tool_paths = [
-        path
+        str(resolved)
         for path in environment["PATH"].split(os.pathsep)
-        if Path(path).resolve().is_relative_to(data_directory.resolve())
-        and Path(path).parts[-2:] != ("node_modules", ".bin")
+        if (resolved := Path(path).resolve()).is_relative_to(resolved_data)
+        and resolved.parts[-2:] != ("node_modules", ".bin")
     ]
     os.environ["PATH"] = os.pathsep.join([*tool_paths, os.environ["PATH"]])
 

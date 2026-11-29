@@ -355,6 +355,10 @@ def run_gate_command(
     if role == "secrets-files":
         return run_current_files(command, directory, timeout, stdout, stderr)
     environment = {**scan_environment(), "PNPM_CONFIG_DLX_CACHE_MAX_AGE": "0"}
+    if command[:1] == ["uvx"]:
+        from tool_setup import scanner_uv_env
+
+        environment = scanner_uv_env(environment)
     if role == "freshness":
         environment["POETRY_SOLVER_MIN_RELEASE_AGE"] = "2"
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
