@@ -25,8 +25,8 @@ Authority: Autonomous — the owner authorized speeding up `dart-decimate` with 
 ## Acceptance + steps
 
 - [x] `ReachableCounts` precomputes public, private-per-library, qualified, dot-shorthand, and per-line declaration counts in one pass with O(1) lookups → `src/symbols/index.rs::reachable_counts_match_reachable_public_private_and_qualified_refs`.
-- [x] `DeclarationLookup` indexes top-level declarations and per-library types by path and name in `semantic_evidence.rs`, preserving exact candidate selection and ambiguity behavior → `src/symbols/semantic_evidence.rs::capacity_retains_original_count_and_marks_omitted_tail`.
-- [x] `analyze_project` runs independent analysis passes in parallel with Rayon join while keeping identical output order and `dead_code` dependencies → `tests/performance/check-fixture.test.mjs::check scans the Flutter fixture app within the latency budget`.
+- [x] `DeclarationLookup` indexes top-level declarations and per-library types by path and name in `semantic_evidence.rs`, preserving exact candidate selection and ambiguity behavior → `src/symbols/semantic_evidence.rs::declaration_lookup_resolves_unique_type_and_reports_ambiguous_owner`.
+- [x] `analyze_project` runs independent analysis passes in parallel with Rayon join while keeping identical output order, `dead_code` dependencies, and fast policy-pack validation → `src/cli/analyze.rs::analyze_project_keeps_deterministic_order_and_fails_fast_on_missing_policy`.
 - [x] Release version `0.0.82` is synchronized across `Cargo.toml`, `Cargo.lock`, and `package.json`, and full gates pass → N/A — verified by `version-sync`, `version-bump`, `release-version`, and full `hard-eng.py check` gates.
 
 ## Baseline + execution

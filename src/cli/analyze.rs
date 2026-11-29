@@ -48,10 +48,11 @@ pub(super) fn analyze_project(
         });
     }
     let dead_code = analyze_project_dead_code(project, request)?;
+    let policy_violations = analyze_project_policy(project, request)?;
     let (
         (
             (symbols, (cycles, re_export_cycles)),
-            (boundary_violations, boundary_coverage, boundary_call_violations, policy_violations),
+            (boundary_violations, boundary_coverage, boundary_call_violations),
         ),
         ((dependency_hygiene, duplicates, health), (feature_flags, security, routes, widgets)),
     ) = rayon::join(
@@ -72,8 +73,7 @@ pub(super) fn analyze_project(
                     let boundaries = analyze_project_boundaries(project, request);
                     let coverage = analyze_project_boundary_coverage(project, request);
                     let calls = analyze_project_boundary_calls(project, request);
-                    let policy = analyze_project_policy(project, request);
-                    (boundaries, coverage, calls, policy)
+                    (boundaries, coverage, calls)
                 },
             )
         },
@@ -126,7 +126,7 @@ pub(super) fn analyze_project(
         boundary_violations,
         boundary_coverage,
         boundary_call_violations: boundary_call_violations?,
-        policy_violations: policy_violations?,
+        policy_violations,
         dependency_hygiene: dependency_hygiene?,
         duplicates: duplicates?,
         health: health?,
@@ -567,4 +567,85 @@ fn detect_project_re_export_cycles(project: &ScannedProject) -> Vec<crate::ReExp
 
 fn is_project_path(project: &ScannedProject, path: &Path) -> bool {
     path.starts_with(&project.root)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::cli::run_from;
+
+    #[test]
+    fn analyze_project_keeps_deterministic_order_and_fails_fast_on_missing_policy()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!(
+            "dart-decimate-analyze-parallel-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lib/src"))?;
+        std::fs::write(dir.join("pubspec.yaml"), "name: sample\n")?;
+        std::fs::write(
+            dir.join("lib/main.dart"),
+            "import 'src/used.dart';\nvoid main() { usedFn(); }\n",
+        )?;
+        std::fs::write(
+            dir.join("lib/src/used.dart"),
+            "void usedFn() {}\nvoid unusedFn() {}\n",
+        )?;
+        std::fs::write(dir.join("lib/src/dead.dart"), "void orphan() {}\n")?;
+
+        let root = dir.to_string_lossy().into_owned();
+        let entry = dir.join("lib/main.dart").to_string_lossy().into_owned();
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        let code_first = run_from(
+            [
+                "dart-decimate",
+                "check",
+                "--format",
+                "json",
+                "--entry",
+                &entry,
+                &root,
+            ],
+            &mut first,
+        )?;
+        let code_second = run_from(
+            [
+                "dart-decimate",
+                "check",
+                "--format",
+                "json",
+                "--entry",
+                &entry,
+                &root,
+            ],
+            &mut second,
+        )?;
+        assert_eq!(code_first, code_second);
+        assert_eq!(first, second);
+        let text = String::from_utf8(first)?;
+        assert!(text.contains("dead.dart"));
+        assert!(text.contains("unusedFn"));
+
+        let missing_policy = dir
+            .join("missing-policy.json")
+            .to_string_lossy()
+            .into_owned();
+        let mut err_out = Vec::new();
+        assert!(
+            run_from(
+                [
+                    "dart-decimate",
+                    "check",
+                    "--policy-pack",
+                    &missing_policy,
+                    &root,
+                ],
+                &mut err_out,
+            )
+            .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 }
