@@ -571,7 +571,51 @@ fn is_project_path(project: &ScannedProject, path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::cli::run_from;
+    use super::analyze_project;
+    use crate::cli::{command, request_from_matches, run_from};
+    use crate::scan_project;
+
+    fn assert_expected_report(
+        parsed: &serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(parsed["schema_version"], "dart-decimate.report.v1");
+        assert_eq!(parsed["kind"], "combined");
+        assert_eq!(parsed["command"], "check");
+        assert_eq!(parsed["verdict"], "fail");
+        assert_eq!(parsed["summary"]["files"], 3);
+        assert_eq!(parsed["summary"]["dead_files"], 1);
+        assert_eq!(parsed["summary"]["unused_exports"], 1);
+        assert_eq!(parsed["summary"]["cycles"], 0);
+        assert_eq!(parsed["summary"]["code_duplications"], 0);
+        assert_eq!(parsed["summary"]["findings"], 2);
+        assert_eq!(parsed["clone_groups"], serde_json::json!([]));
+        assert_eq!(parsed["semantic"]["completeness"], "partial");
+        assert_eq!(parsed["semantic"]["candidate_count"], 1);
+        assert_eq!(parsed["semantic"]["processed_candidates"], 1);
+
+        let findings = parsed["findings"]
+            .as_array()
+            .ok_or("missing findings array")?;
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0]["rule_id"], "dart-decimate/dead-file");
+        assert_eq!(findings[0]["kind"], "dead-file");
+        assert_eq!(findings[0]["severity"], "error");
+        assert_eq!(findings[0]["path"], "lib/src/dead.dart");
+        assert_eq!(findings[0]["safe_to_delete"], true);
+        assert_eq!(findings[0]["actions"].as_array().map(Vec::len), Some(1));
+        assert_eq!(findings[1]["rule_id"], "dart-decimate/unused-export");
+        assert_eq!(findings[1]["kind"], "unused-export");
+        assert_eq!(findings[1]["severity"], "error");
+        assert_eq!(findings[1]["path"], "lib/src/used.dart");
+        assert_eq!(findings[1]["line"], 2);
+        assert!(
+            findings[1]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("unusedFn"))
+        );
+        assert_eq!(findings[1]["actions"].as_array().map(Vec::len), Some(2));
+        Ok(())
+    }
 
     #[test]
     fn analyze_project_keeps_deterministic_order_and_fails_fast_on_missing_policy()
@@ -625,46 +669,28 @@ mod tests {
         assert_eq!(code_first, code_second);
         assert_eq!(first, second);
         let parsed: serde_json::Value = serde_json::from_slice(&first)?;
-        assert_eq!(parsed["verdict"], "fail");
-        let findings = parsed["findings"]
-            .as_array()
-            .ok_or("missing findings array")?;
-        let summary: Vec<(&str, &str)> = findings
-            .iter()
-            .filter_map(|item| Some((item["kind"].as_str()?, item["path"].as_str()?)))
-            .collect();
-        assert_eq!(
-            summary,
-            vec![
-                ("dead-file", "lib/src/dead.dart"),
-                ("unused-export", "lib/src/used.dart"),
-            ]
-        );
-        assert!(
-            findings[1]["message"]
-                .as_str()
-                .is_some_and(|message| message.contains("unusedFn"))
-        );
+        assert_expected_report(&parsed)?;
 
+        let project = scan_project(&dir)?;
+        std::fs::remove_file(dir.join("lib/main.dart"))?;
         let missing_policy = dir
             .join("missing-policy.json")
             .to_string_lossy()
             .into_owned();
-        let mut err_out = Vec::new();
-        let Err(err) = run_from(
-            [
-                "dart-decimate",
-                "check",
-                "--policy-pack",
-                &missing_policy,
-                &root,
-            ],
-            &mut err_out,
-        ) else {
-            return Err("missing policy pack should fail".into());
+        let matches = command().try_get_matches_from([
+            "dart-decimate",
+            "check",
+            "--boundary-call",
+            "lib:forbidden",
+            "--policy-pack",
+            &missing_policy,
+            &root,
+        ])?;
+        let request = request_from_matches(&matches)?;
+        let Err(err) = analyze_project(&project, &request) else {
+            return Err("missing policy pack should fail before parallel passes".into());
         };
         assert!(err.to_string().contains("missing-policy.json"));
-        assert_eq!(err_out, Vec::<u8>::new());
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
