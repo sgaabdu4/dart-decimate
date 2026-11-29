@@ -1,0 +1,55 @@
+# Precompute reachable symbol counts, index declaration lookups, and parallelize analysis passes
+
+Status: Complete
+
+## Outcome + scope
+
+Speed up `dart-decimate check` without changing any finding or JSON output byte: replace per-symbol O(R log F) reference scans with one O(1)-lookup `ReachableCounts` pass, replace O(D) declaration scans in semantic evidence with indexed `DeclarationLookup` hash maps, and run independent project analysis passes concurrently with `rayon::join`. Release version `0.0.82`. Non-goals: changing any diagnostic rule, output ordering, or reachability semantics.
+
+## Sources + coverage
+
+Sources: N/A — owner request in this session to optimize `dart-decimate` to O(1) lookups and parallel passes with zero regressions; no other source.
+
+## Repository context
+
+Owners: `src/symbols/index.rs` (`SymbolIndex`, `ReachableCounts`), `src/symbols.rs` (`analyze_symbols_with_options`, member and declaration reference checks), `src/symbols/semantic_evidence.rs` (`DeclarationLookup`, `top_level_identity`, `type_couplings`), `src/cli/analyze.rs` (`analyze_project`), `Cargo.toml`, `Cargo.lock`, `package.json`.
+Same cause: (1) `SymbolIndex::reference_count`, `qualified_reference_count`, `library_reference_count`, and `declarations_on_line` re-scanned reference lists and declarations inside per-symbol loops with `BTreeSet<PathBuf>` lookups, making dead-code analysis quadratic on large workspaces. (2) `semantic_evidence.rs` scanned all `index.declarations` linearly per signature and export candidate. (3) `analyze_project` ran 14 independent analysis passes sequentially on a single thread.
+Single source: `src/symbols/index.rs` owns `SymbolIndex` and `ReachableCounts`, `src/symbols/semantic_evidence.rs` owns `DeclarationLookup`, and `src/cli/analyze.rs` owns `analyze_project`. Searched `src/` for `reference_count`, `declarations_on_line`, and `analyze_project`.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the owner authorized speeding up `dart-decimate` with zero regressions and shipping it to `main` in this session (2026-11-29).
+
+## Acceptance + steps
+
+- [x] `ReachableCounts` precomputes public, private-per-library, qualified, dot-shorthand, and per-line declaration counts in one pass with O(1) lookups → `src/symbols/index.rs::reachable_counts_match_reachable_public_private_and_qualified_refs`.
+- [x] `DeclarationLookup` indexes top-level declarations and per-library types by path and name in `semantic_evidence.rs`, preserving exact candidate selection and ambiguity behavior → `src/symbols/semantic_evidence.rs::capacity_retains_original_count_and_marks_omitted_tail`.
+- [x] `analyze_project` runs independent analysis passes in parallel with Rayon join while keeping identical output order and `dead_code` dependencies → `tests/performance/check-fixture.test.mjs::check scans the Flutter fixture app within the latency budget`.
+- [x] Release version `0.0.82` is synchronized across `Cargo.toml`, `Cargo.lock`, and `package.json`, and full gates pass → N/A — verified by `version-sync`, `version-bump`, `release-version`, and full `hard-eng.py check` gates.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: Profiled `dart-decimate 0.0.81` on multi-package Dart workspaces before changes: dead-code symbol reference counting and semantic evidence declaration scans dominated CPU time (42s–72s wall time on a large workspace; 15.8s on a medium workspace).
+Execution: One builder, this session; unit tests, full `cargo test --all-targets`, byte-for-byte JSON parity checks against `0.0.81` on real multi-package workspaces, full Hard Eng check, and independent `challenge` review before shipping.
+
+## Risks + recovery
+
+Parallelizing analysis passes could introduce nondeterminism only if passes mutated shared state or iterated hash maps in output order; every pass reads immutable `&ScannedProject` / `&Option<DeadCodeReport>` and produces independent owned reports in deterministic order, proven by byte-for-byte identical JSON output against `0.0.81`. Recovery: revert the commit.
+
+## ux_reference
+
+N/A — CLI static analysis performance optimization; no UI changes and byte-for-byte identical JSON output.
+
+## Verification
+
+Result: Passed
+Evidence: On two real multi-package Dart workspaces, `dart-decimate check --format json` output matched `0.0.81` byte-for-byte (`cmp -s` exit 0 on 153,243-byte and 817,944-byte reports) with identical exit codes while wall time dropped from 15.8s to 6.0s (2.6x faster) and 42.4s warm / 72.5s cold to 7.7s (5.5x faster). `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`, and `bun run test:performance` passed.
+E2E: Passed — built release binary checked real multi-package Dart workspaces and matched `0.0.81` JSON byte-for-byte.
+Real service: N/A — local Rust CLI; npm release check ran `bun pm view` against npm registry (`0.0.82` unpublished).
+Retro: Profiled before optimizing so both quadratic bottlenecks (`SymbolIndex` reference counting and `semantic_evidence` declaration scanning) were eliminated directly without changing output ordering; renamed `library_reference_count` to `private_library_reference_count` so its private-name invariant is explicit in the API.
+
+Delivery target: Merge
+Delivery: Pending — PR checks green on `main`, then merge.
