@@ -152,6 +152,7 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            glibc: "2.28"
             asset: dart-decimate-linux-x64.tar.gz
             exe_ext: ""
           - os: macos-15-intel
@@ -187,22 +188,40 @@ jobs:
           rustup default "$RUST_TOOLCHAIN"
           rustup target add "$TARGET"
 
+      # A plain build needs the glibc of the runner, and older systems do not have it.
+      - name: Install the linker for older Linux systems
+        if: matrix.glibc != ''
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zigbuild"
+          "$RUNNER_TEMP/zigbuild/bin/pip" install --only-binary :all: cargo-zigbuild==0.25.1 ziglang==0.17.1
+          echo "$RUNNER_TEMP/zigbuild/bin" >> "$GITHUB_PATH"
+
       - name: Build archive
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
           EXE_EXT: ${{ matrix.exe_ext }}
           ASSET: ${{ matrix.asset }}
+          GLIBC: ${{ matrix.glibc }}
         run: |
           set -euo pipefail
-          cargo build --release --locked --target "$TARGET" --bin dart-decimate --bin dart-decimate-mcp
+          build=build
+          if [ -n "$GLIBC" ]; then
+            build=zigbuild
+          fi
+          cargo "$build" --release --locked --target "$TARGET${GLIBC:+.$GLIBC}" --bin dart-decimate --bin dart-decimate-mcp
           mkdir -p dist
           cp "target/$TARGET/release/dart-decimate$EXE_EXT" dist/
           cp "target/$TARGET/release/dart-decimate-mcp$EXE_EXT" dist/
           if [ "$EXE_EXT" = "" ]; then
             chmod +x dist/dart-decimate dist/dart-decimate-mcp
           fi
-          tar -czf "$ASSET" -C dist .
+          if [ -n "$GLIBC" ]; then
+            newest="$(objdump -T dist/* | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+            echo "newest needed symbol version: $newest"
+            test "$(printf '%s\n' "$newest" "GLIBC_$GLIBC" | sort -V | tail -1)" = "GLIBC_$GLIBC"
+          fi
+          tar -czf "$ASSET" -C dist "dart-decimate$EXE_EXT" "dart-decimate-mcp$EXE_EXT"
 
       - name: Upload archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

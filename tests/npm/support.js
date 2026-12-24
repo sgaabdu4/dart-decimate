@@ -127,9 +127,12 @@ function buildAsset(tempRoot, assetName, scriptFor) {
     fs.chmodSync(binaryPath, 0o755);
   }
   const assetPath = path.join(assetDir, assetName);
-  const archive = spawnSync("tar", ["-czf", assetPath, "-C", payloadDir, "."], {
-    encoding: "utf8",
-  });
+  const members = BINARIES.map(executableName);
+  const archive = spawnSync(
+    "tar",
+    ["-czf", assetPath, "-C", payloadDir, ...members],
+    { encoding: "utf8" },
+  );
   assertSucceeded(archive, "tar");
   return assetPath;
 }
