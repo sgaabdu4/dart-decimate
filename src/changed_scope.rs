@@ -53,17 +53,10 @@ impl RefSuggestions {
 ///
 /// Returns [`ChangedScopeError`] if `git diff` cannot be executed or the base revision is invalid for this repository.
 pub fn changed_files(root: &Path, base: &str) -> Result<Vec<PathBuf>, ChangedScopeError> {
-    let output = git_command::for_repository(root)
-        .args(["diff", "--name-only", "--diff-filter=ACMRTUXB", base, "--"])
-        .output()
-        .map_err(|source| ChangedScopeError::Git { source })?;
-
-    if !output.status.success() {
-        return Err(git_diff_error(root, base, &output.stderr));
-    }
+    let mut paths = diff_paths(root, base, &["--diff-filter=ACMRTUXB"])?;
 
     let untracked = git_command::for_repository(root)
-        .args(["ls-files", "--others", "--exclude-standard"])
+        .args(["ls-files", "-z", "--others", "--exclude-standard"])
         .output()
         .map_err(|source| ChangedScopeError::Git { source })?;
 
@@ -75,9 +68,33 @@ pub fn changed_files(root: &Path, base: &str) -> Result<Vec<PathBuf>, ChangedSco
         });
     }
 
-    let mut paths = changed_paths(root, &output.stdout);
     paths.extend(changed_paths(root, &untracked.stdout));
     Ok(paths.into_iter().collect())
+}
+
+/// Files of the base revision that the working tree no longer has, renamed files included.
+pub(crate) fn deleted_files(
+    root: &Path,
+    base: &str,
+) -> Result<BTreeSet<PathBuf>, ChangedScopeError> {
+    diff_paths(root, base, &["--no-renames", "--diff-filter=D"])
+}
+
+fn diff_paths(
+    root: &Path,
+    base: &str,
+    options: &[&str],
+) -> Result<BTreeSet<PathBuf>, ChangedScopeError> {
+    let output = git_command::for_repository(root)
+        .args(["diff", "-z", "--relative", "--name-only"])
+        .args(options)
+        .args([base, "--"])
+        .output()
+        .map_err(|source| ChangedScopeError::Git { source })?;
+    if !output.status.success() {
+        return Err(git_diff_error(root, base, &output.stderr));
+    }
+    Ok(changed_paths(root, &output.stdout))
 }
 
 /// # Errors
@@ -117,9 +134,8 @@ fn expand_related_files(project: &ScannedProject, changed: Vec<PathBuf>) -> Vec<
 
 fn changed_paths(root: &Path, stdout: &[u8]) -> BTreeSet<PathBuf> {
     stdout
-        .split(|byte| *byte == b'\n')
+        .split(|byte| *byte == b'\0')
         .filter_map(|line| std::str::from_utf8(line).ok())
-        .map(str::trim)
         .filter(|line| !line.is_empty())
         .filter_map(|line| normalize_changed_path(root, line))
         .collect()

@@ -570,6 +570,16 @@ fn override_thresholds(thresholds: &AppliedThresholds) -> Option<EffectiveThresh
     thresholds.source.map(|_| thresholds.effective.clone())
 }
 
+/// The file that a coverage rule reads when no path is set.
+pub(crate) fn default_coverage_file(root: &Path, options: &HealthOptions) -> Option<PathBuf> {
+    let path = root.join("coverage/lcov.info");
+    (needs_coverage(options) && path.is_file()).then_some(path)
+}
+
+fn needs_coverage(options: &HealthOptions) -> bool {
+    options.coverage_gaps.is_enabled() || has_crap_threshold(options)
+}
+
 fn load_coverage(
     project: &ScannedProject,
     options: &HealthOptions,
@@ -578,11 +588,10 @@ fn load_coverage(
         return load_lcov(&project.root, &normalize_against(&project.root, path)).map(Some);
     }
 
-    if options.coverage_gaps.is_enabled() || has_crap_threshold(options) {
-        let path = project.root.join("coverage/lcov.info");
-        if path.is_file() {
-            return load_lcov(&project.root, &path).map(Some);
-        }
+    if let Some(path) = default_coverage_file(&project.root, options) {
+        return load_lcov(&project.root, &path).map(Some);
+    }
+    if needs_coverage(options) {
         return Err(HealthError::MissingCoverageData {
             root: project.root.clone(),
         });

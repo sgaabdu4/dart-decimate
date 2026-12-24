@@ -25,6 +25,7 @@ mod types;
 mod verdict;
 mod widget_findings;
 
+use crate::finding_identity::finding_identity;
 use crate::{
     BoundaryCallViolation, BoundaryCoverageGap, BoundaryViolation, DeadCodeReport, DependencyCycle,
     DependencyHygieneReport, DuplicateCodeReport, FeatureFlagReport, HealthReport, PolicyViolation,
@@ -121,6 +122,8 @@ pub struct AnalysisResults {
     pub routes: Option<RouteCollisionReport>,
     pub widgets: Option<WidgetReport>,
     pub file_scope: Option<Vec<std::path::PathBuf>>,
+    /// Identities and files of findings that a change causes outside `file_scope`.
+    pub lost_uses: std::collections::BTreeMap<String, std::path::PathBuf>,
     pub require_suppression_reasons: bool,
 }
 
@@ -368,7 +371,11 @@ fn report_findings(
         results.require_suppression_reasons,
     )
     .into_iter()
-    .filter(|finding| finding_in_scope(finding, scope))
+    .filter(|finding| {
+        finding_in_scope(finding, scope)
+            || (!results.lost_uses.is_empty()
+                && results.lost_uses.contains_key(&finding_identity(finding)))
+    })
     .collect::<Vec<_>>();
     findings.sort_by(|left, right| {
         (

@@ -36,6 +36,7 @@ fn emits_agent_actionable_dead_file_findings() -> Result<(), Box<dyn std::error:
             routes: None,
             widgets: None,
             file_scope: None,
+            lost_uses: std::collections::BTreeMap::new(),
             require_suppression_reasons: false,
         },
     );
@@ -85,6 +86,7 @@ fn emits_agent_actionable_duplicate_export_findings() -> Result<(), Box<dyn std:
             routes: None,
             widgets: None,
             file_scope: None,
+            lost_uses: std::collections::BTreeMap::new(),
             require_suppression_reasons: false,
         },
     );
@@ -160,6 +162,7 @@ fn compile_time_feature_flag_severity_depends_on_path_not_name()
             routes: None,
             widgets: None,
             file_scope: None,
+            lost_uses: std::collections::BTreeMap::new(),
             require_suppression_reasons: false,
         },
     );

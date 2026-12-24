@@ -14,6 +14,7 @@ pub fn apply_audit_risk(
     root: &Path,
     changed_files: &[PathBuf],
     base_finding_identities: &BTreeSet<String>,
+    lost_uses: &BTreeSet<String>,
     report: &mut JsonReport,
 ) {
     if report.command != ReportCommand::Audit {
@@ -24,7 +25,12 @@ pub fn apply_audit_risk(
         .iter()
         .map(|path| display_path(root, path))
         .collect::<BTreeSet<_>>();
-    let attribution = audit_attribution(&report.findings, &changed, base_finding_identities);
+    let attribution = audit_attribution(
+        &report.findings,
+        &changed,
+        base_finding_identities,
+        lost_uses,
+    );
     let risk_score = risk_score(&attribution);
     let risk_level = risk_level(&attribution);
 
@@ -37,14 +43,16 @@ fn audit_attribution(
     findings: &[Finding],
     changed: &BTreeSet<String>,
     base_finding_identities: &BTreeSet<String>,
+    lost_uses: &BTreeSet<String>,
 ) -> AuditAttribution {
     let mut introduced = AttributionBucket::default();
     let mut pre_existing = AttributionBucket::default();
 
     for finding in findings {
-        if base_finding_identities.contains(&finding_identity(finding)) {
+        let identity = finding_identity(finding);
+        if base_finding_identities.contains(&identity) {
             pre_existing.add(finding);
-        } else if touches_changed_file(finding, changed) {
+        } else if lost_uses.contains(&identity) || touches_changed_file(finding, changed) {
             introduced.add(finding);
         } else {
             pre_existing.add(finding);

@@ -202,6 +202,7 @@ fn scoped_project(
         routes: None,
         widgets: None,
         file_scope: None,
+        lost_uses: std::collections::BTreeMap::new(),
         require_suppression_reasons: false,
     };
     super::scope_args::apply_report_scope(&project, &mut results, &request)?;

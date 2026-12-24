@@ -458,6 +458,10 @@ Dart Decimate reports:
 - findings that already existed
 - risky changed files
 
+The audit covers the changed files, the files one import away and every other
+tracked file or `pubspec.yaml` entry that the change leaves unused. For packages that
+use each other, audit the repository root.
+
 Compile-time environment feature flags are warning-level only when every
 occurrence is in a non-`lib/` development, tooling, example, or test path, or in
 `lib/main_dev.dart`, `lib/main_debug.dart`, `lib/main_e2e.dart`,
