@@ -77,6 +77,7 @@ pub(super) fn analyze_project(
         security: security?,
         routes,
         widgets: widgets?,
+        lost_uses: std::collections::BTreeMap::new(),
         file_scope: project
             .scope
             .as_ref()

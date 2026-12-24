@@ -1,22 +1,29 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Arg, ArgMatches};
 
-use crate::baseline::baseline_from_report;
-use crate::changed_scope::{RefSuggestions, changed_file_scope_from_changed, changed_files};
+use crate::changed_scope::{
+    ChangedScopeError, RefSuggestions, changed_file_scope_from_changed, changed_files,
+    deleted_files,
+};
 use crate::config::apply_rules_to_report;
-use crate::graph::normalize_path;
+use crate::finding_identity::finding_identity;
+use crate::graph::normalize_against;
+use crate::health::default_coverage_file;
 use crate::output::{
-    AnalysisResults, JsonReport, ReportCommand, apply_audit_risk, build_json_report,
-    filter_report_findings,
+    AnalysisResults, Finding, FindingKind, JsonReport, ReportCommand, apply_audit_risk,
+    build_json_report, filter_report_findings,
 };
 use crate::scan::{ScannedProject, scan_project_with_options};
-use crate::{BoundaryCallRule, BoundaryRule, HealthOptions};
+use crate::semantic::display_path;
+use crate::{BoundaryCallRule, BoundaryRule, DependencyIssue, HealthOptions};
 
-use super::{CliError, CommandRequest, analyze::analyze_project};
+use super::{CliError, CommandRequest, analyze::analyze_project, scope_args::narrow_scope};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum AuditGate {
@@ -48,6 +55,7 @@ pub(super) fn gate(command: ReportCommand, subcommand: &ArgMatches) -> AuditGate
 pub(super) struct AuditContext {
     pub(super) changed_files: Vec<PathBuf>,
     pub(super) base_finding_identities: BTreeSet<String>,
+    pub(super) lost_uses: BTreeSet<String>,
 }
 
 pub(super) fn prepare_context(
@@ -63,12 +71,22 @@ pub(super) fn prepare_context(
         unreachable!("clap requires --base for audit");
     };
     let changed = changed_files(&project.root, base)?;
+    let snapshot = GitSnapshot::create(&project.root, base)?;
+    let base_state = SnapshotState::load(project, request, &snapshot)?;
+    results.lost_uses = lost_uses(project, request, results, &base_state, || {
+        snapshot.apply_change(&project.root, base, &changed)?;
+        SnapshotState::load(project, request, &snapshot)
+    })?;
+    let requested_scope = results.file_scope.take();
     results.file_scope = Some(changed_file_scope_from_changed(project, &changed));
-    let base_finding_identities = base_finding_identities(request, base)?;
+    if let Some(requested) = requested_scope {
+        narrow_scope(results, requested);
+    }
 
     Ok(AuditContext {
         changed_files: changed,
-        base_finding_identities,
+        base_finding_identities: base_state.findings.into_keys().collect(),
+        lost_uses: results.lost_uses.keys().cloned().collect(),
     })
 }
 
@@ -77,30 +95,131 @@ pub(super) fn apply_risk(root: &Path, context: &AuditContext, report: &mut JsonR
         root,
         &context.changed_files,
         &context.base_finding_identities,
+        &context.lost_uses,
         report,
     );
 }
 
-fn base_finding_identities(
+/// Both snapshots lack the same inputs, so only the change can add a finding to the second one.
+fn lost_uses(
+    project: &ScannedProject,
     request: &CommandRequest,
-    base: &str,
-) -> Result<BTreeSet<String>, CliError> {
-    let snapshot = GitSnapshot::create(&request.root, base)?;
-    let project = scan_project_with_options(snapshot.root(), &request.scan_options)?;
-    let base_request = request_for_snapshot(request, snapshot.root());
-    let results = analyze_project(&project, &base_request)?;
-    let mut report = build_json_report(&project, &results);
-    apply_rules_to_report(&mut report, &request.rules)?;
-    filter_report_findings(&mut report, &request.issue_filters.kinds);
-    Ok(baseline_from_report(&report)
-        .findings
+    results: &AnalysisResults,
+    base_state: &SnapshotState,
+    load_changed_state: impl FnOnce() -> Result<SnapshotState, CliError>,
+) -> Result<BTreeMap<String, PathBuf>, CliError> {
+    if !base_state.has_dead_code_report {
+        return Ok(BTreeMap::new());
+    }
+    let mut lost = visible_findings(project, request, results)?;
+    lost.retain(|identity, finding| {
+        reports_lost_use(finding.kind)
+            && !base_state.findings.contains_key(identity)
+            && !base_state.had_no_use(finding)
+    });
+    if lost.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let changed_state = load_changed_state()?;
+    Ok(lost
         .into_iter()
-        .map(|finding| finding.identity)
+        .filter(|(identity, _)| changed_state.findings.contains_key(identity))
+        .map(|(identity, finding)| {
+            let path = normalize_against(&project.root, Path::new(&finding.path));
+            (identity, path)
+        })
         .collect())
 }
 
-fn request_for_snapshot(request: &CommandRequest, snapshot_root: &Path) -> CommandRequest {
-    let original_root = normalize_path(&request.root);
+const fn reports_lost_use(kind: FindingKind) -> bool {
+    matches!(
+        kind,
+        FindingKind::DeadFile
+            | FindingKind::UnusedExport
+            | FindingKind::UnusedType
+            | FindingKind::UnusedEnumMember
+            | FindingKind::UnusedClassMember
+            | FindingKind::UnrenderedWidget
+            | FindingKind::UnusedDependency
+            | FindingKind::UnusedDevDependency
+            | FindingKind::TestOnlyDependency
+    )
+}
+
+fn visible_findings(
+    project: &ScannedProject,
+    request: &CommandRequest,
+    results: &AnalysisResults,
+) -> Result<BTreeMap<String, Finding>, CliError> {
+    let mut report = build_json_report(project, results);
+    apply_rules_to_report(&mut report, &request.rules)?;
+    filter_report_findings(&mut report, &request.issue_filters.kinds);
+    Ok(report
+        .findings
+        .into_iter()
+        .map(|finding| (finding_identity(&finding), finding))
+        .collect())
+}
+
+struct SnapshotState {
+    findings: BTreeMap<String, Finding>,
+    dead_files: BTreeSet<String>,
+    unused_dependencies: BTreeSet<(String, String)>,
+    has_dead_code_report: bool,
+}
+
+impl SnapshotState {
+    fn load(
+        project: &ScannedProject,
+        request: &CommandRequest,
+        snapshot: &GitSnapshot,
+    ) -> Result<Self, CliError> {
+        let request = request_for_snapshot(project, request, snapshot.root());
+        let project = scan_project_with_options(&request.root, &request.scan_options)?;
+        let results = analyze_project(&project, &request)?;
+        let dead_files = results
+            .dead_code
+            .iter()
+            .flat_map(|report| &report.dead_files);
+        let dependencies = results
+            .dependency_hygiene
+            .iter()
+            .flat_map(|report| &report.unused_dependencies)
+            .filter(|dependency| dependency.issue == DependencyIssue::UnusedRuntimeDependency);
+        Ok(Self {
+            findings: visible_findings(&project, &request, &results)?,
+            has_dead_code_report: results.dead_code.is_some(),
+            dead_files: dead_files
+                .map(|file| display_path(&project.root, &file.path))
+                .collect(),
+            unused_dependencies: dependencies
+                .map(|dependency| {
+                    (
+                        display_path(&project.root, &dependency.pubspec_path),
+                        dependency.dependency.clone(),
+                    )
+                })
+                .collect(),
+        })
+    }
+
+    fn had_no_use(&self, finding: &Finding) -> bool {
+        self.dead_files.contains(&finding.path)
+            || finding.actions.iter().any(|action| {
+                action.target_dependency.as_ref().is_some_and(|name| {
+                    self.unused_dependencies
+                        .contains(&(finding.path.clone(), name.clone()))
+                })
+            })
+    }
+}
+
+fn request_for_snapshot(
+    project: &ScannedProject,
+    request: &CommandRequest,
+    snapshot_root: &Path,
+) -> CommandRequest {
+    let original_root = project.root.clone();
     let mut snapshot_request = request.clone();
     snapshot_request.root = snapshot_root.to_path_buf();
     snapshot_request.entry_points =
@@ -179,9 +298,12 @@ fn rebase_boundary_calls(
 
 fn rebase_health_options(original_root: &Path, options: &HealthOptions) -> HealthOptions {
     let mut options = options.clone();
+    let default_coverage_file = default_coverage_file(original_root, &options);
+    // The base revision holds no coverage data, so both states read the data of the project.
     options.coverage_path = options
         .coverage_path
-        .map(|path| absolutize_project_path(original_root, path));
+        .map(|path| absolutize_project_path(original_root, path))
+        .or(default_coverage_file);
     options.runtime_coverage_path = options
         .runtime_coverage_path
         .map(|path| absolutize_project_path(original_root, path));
@@ -214,26 +336,59 @@ impl GitSnapshot {
     }
 
     fn materialize(&self, project_root: &Path, base: &str) -> Result<(), CliError> {
-        for path in git_tree_paths(project_root, base)? {
-            if should_materialize(&path) {
-                self.write_git_file(project_root, base, &path)?;
+        let blobs = git_tree_blobs(project_root, base)?
+            .into_iter()
+            .filter(|blob| should_materialize(&blob.path))
+            .filter_map(|blob| Some((snapshot_target(&self.root, &blob.path)?, blob.object)))
+            .collect::<Vec<_>>();
+        let objects = blobs
+            .iter()
+            .map(|(_, object)| object.as_str())
+            .collect::<Vec<_>>();
+        let contents = git_blob_contents(project_root, base, &objects)?;
+        for ((target, _), content) in blobs.iter().zip(contents) {
+            write_file(target, &content)?;
+        }
+        Ok(())
+    }
+}
+
+impl GitSnapshot {
+    /// Moves the snapshot from the base revision to the working tree.
+    fn apply_change(
+        &self,
+        project_root: &Path,
+        base: &str,
+        changed: &[PathBuf],
+    ) -> Result<(), CliError> {
+        let deleted = deleted_files(project_root, base)?;
+        for path in deleted.iter().chain(changed) {
+            let Some(relative) = path.strip_prefix(project_root).ok().and_then(Path::to_str) else {
+                continue;
+            };
+            let Some(target) = snapshot_target(&self.root, relative) else {
+                continue;
+            };
+            if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+                if target.is_dir() {
+                    fs::remove_dir_all(&target)?;
+                }
+                if should_materialize(relative) {
+                    write_file(&target, &fs::read(path)?)?;
+                }
+            } else if target.is_file() {
+                fs::remove_file(target)?;
             }
         }
         Ok(())
     }
+}
 
-    fn write_git_file(&self, project_root: &Path, base: &str, path: &str) -> Result<(), CliError> {
-        let Some(target) = snapshot_target(&self.root, path) else {
-            return Ok(());
-        };
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let spec = format!("{base}:{path}");
-        let bytes = git_output(project_root, base, ["show", spec.as_str()])?;
-        fs::write(target, bytes)?;
-        Ok(())
+fn write_file(target: &Path, content: &[u8]) -> Result<(), std::io::Error> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
     }
+    fs::write(target, content)
 }
 
 impl Drop for GitSnapshot {
@@ -254,18 +409,74 @@ fn snapshot_target(root: &Path, path: &str) -> Option<PathBuf> {
     Some(root.join(relative))
 }
 
-fn git_tree_paths(project_root: &Path, base: &str) -> Result<Vec<String>, CliError> {
-    let output = git_output(
-        project_root,
-        base,
-        ["ls-tree", "-r", "-z", "--name-only", base, "--"],
-    )?;
+struct GitBlob {
+    object: String,
+    path: String,
+}
+
+fn git_tree_blobs(project_root: &Path, base: &str) -> Result<Vec<GitBlob>, CliError> {
+    let output = git_output(project_root, base, ["ls-tree", "-r", "-z", base, "--"])?;
     Ok(output
         .split(|byte| *byte == b'\0')
-        .filter_map(|path| std::str::from_utf8(path).ok())
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
+        .filter_map(|entry| std::str::from_utf8(entry).ok())
+        .filter_map(parse_tree_entry)
         .collect())
+}
+
+/// Reads one `<mode> <type> <object>\t<path>` entry of a regular file.
+fn parse_tree_entry(entry: &str) -> Option<GitBlob> {
+    let (details, path) = entry.split_once('\t')?;
+    let mut details = details.split(' ');
+    let regular = details.next()?.starts_with("100");
+    regular.then_some(GitBlob {
+        object: details.nth(1)?.to_owned(),
+        path: path.to_owned(),
+    })
+}
+
+/// Reads all objects with one Git process. The result has the order of `objects`.
+fn git_blob_contents(
+    project_root: &Path,
+    base: &str,
+    objects: &[&str],
+) -> Result<Vec<Vec<u8>>, CliError> {
+    let mut child = crate::git_command::for_repository(project_root)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|source| ChangedScopeError::Git { source })?;
+    let mut request = objects.join("\n");
+    request.push('\n');
+    let stdin = child.stdin.take();
+    // Git writes while it still reads, so one thread must not do both.
+    let (written, output) = std::thread::scope(|scope| {
+        let writer = scope
+            .spawn(move || stdin.map_or(Ok(()), |mut stdin| stdin.write_all(request.as_bytes())));
+        let output = child.wait_with_output();
+        (writer.join(), output)
+    });
+    let output = output.map_err(|source| ChangedScopeError::Git { source })?;
+    let contents = parse_batch(&output.stdout, objects.len());
+    match contents {
+        Some(contents) if output.status.success() && matches!(written, Ok(Ok(()))) => Ok(contents),
+        _ => Err(git_failure(base, &output.stderr)),
+    }
+}
+
+/// Splits `<object> <type> <size>\n<content>\n` records.
+fn parse_batch(mut output: &[u8], count: usize) -> Option<Vec<Vec<u8>>> {
+    let mut contents = Vec::with_capacity(count);
+    for _ in 0..count {
+        let end = output.iter().position(|byte| *byte == b'\n')?;
+        let header = std::str::from_utf8(&output[..end]).ok()?;
+        let size = header.rsplit(' ').next()?.parse::<usize>().ok()?;
+        let body = &output[end + 1..];
+        contents.push(body.get(..size)?.to_vec());
+        output = body.get(size + 1..)?;
+    }
+    Some(contents)
 }
 
 fn git_output<'a, I>(project_root: &Path, base: &str, args: I) -> Result<Vec<u8>, CliError>
@@ -275,16 +486,20 @@ where
     let output = crate::git_command::for_repository(project_root)
         .args(args)
         .output()
-        .map_err(|source| crate::changed_scope::ChangedScopeError::Git { source })?;
+        .map_err(|source| ChangedScopeError::Git { source })?;
     if output.status.success() {
         return Ok(output.stdout);
     }
-    Err(crate::changed_scope::ChangedScopeError::GitDiff {
+    Err(git_failure(base, &output.stderr))
+}
+
+fn git_failure(base: &str, stderr: &[u8]) -> CliError {
+    ChangedScopeError::GitDiff {
         base: base.to_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        stderr: String::from_utf8_lossy(stderr).trim().to_owned(),
         suggestions: RefSuggestions::default(),
     }
-    .into())
+    .into()
 }
 
 fn should_materialize(path: &str) -> bool {

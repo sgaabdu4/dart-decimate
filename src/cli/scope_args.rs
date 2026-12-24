@@ -139,26 +139,26 @@ pub(super) fn apply_report_scope(
                 files: request.file_paths.clone(),
             });
         }
-        results.file_scope = Some(intersect_scope(results.file_scope.take(), file_scope));
+        narrow_scope(results, file_scope);
     }
 
     if let Some(base) = &request.changed_since {
         let file_scope = changed_file_scope_for_command(request.command, project, base)?;
-        results.file_scope = Some(intersect_scope(results.file_scope.take(), file_scope));
+        narrow_scope(results, file_scope);
     }
 
     if !request.workspace_patterns.is_empty() {
         let packages = local_pub_packages(&project.root, &project.ignore_patterns)?;
         let workspace_scope =
             workspace_file_scope(project, &packages, &request.workspace_patterns)?;
-        results.file_scope = Some(intersect_scope(results.file_scope.take(), workspace_scope));
+        narrow_scope(results, workspace_scope);
     }
 
     if let Some(base) = &request.changed_workspaces {
         let packages = local_pub_packages(&project.root, &project.ignore_patterns)?;
         let changed = changed_files(&project.root, base)?;
         let workspace_scope = changed_workspace_file_scope(project, &packages, &changed);
-        results.file_scope = Some(intersect_scope(results.file_scope.take(), workspace_scope));
+        narrow_scope(results, workspace_scope);
     }
 
     Ok(())
@@ -175,15 +175,16 @@ fn changed_file_scope_for_command(
     Ok(changed_files(&project.root, base)?)
 }
 
-fn intersect_scope(existing: Option<Vec<PathBuf>>, next: Vec<PathBuf>) -> Vec<PathBuf> {
-    let Some(existing) = existing else {
-        return next;
-    };
+pub(super) fn narrow_scope(results: &mut AnalysisResults, next: Vec<PathBuf>) {
     let next = next.into_iter().collect::<BTreeSet<_>>();
-    existing
-        .into_iter()
-        .filter(|path| next.contains(path))
-        .collect()
+    results.lost_uses.retain(|_, path| next.contains(path));
+    results.file_scope = Some(match results.file_scope.take() {
+        Some(existing) => existing
+            .into_iter()
+            .filter(|path| next.contains(path))
+            .collect(),
+        None => next.into_iter().collect(),
+    });
 }
 
 fn supports_report_scope(command: ReportCommand) -> bool {
