@@ -1,6 +1,6 @@
 # Release 0.0.84: build less in the pull request check
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -25,11 +25,11 @@ Authority: The owner asked on 25 December 2026 for faster checks in every projec
 
 ## Acceptance + steps
 
-- [ ] The Rust tests count 1,123 before and 1,124 after, one of them new → N/A — `cargo test --all-targets` prints the count.
-- [ ] A test file that is not in the list stops the check → `tests/suite/main.rs::every_test_file_is_listed`.
-- [ ] The packed program still installs from source and answers → N/A — `tests/npm/test-npx-local.js` is itself the proof.
-- [ ] The audit still reads the advisories → N/A — the Security workflow runs it.
-- [ ] Version 0.0.84 is the same in all version files → `tests/js/release-guards.test.mjs::version sync accepts matching manifests and lockfile`.
+- [x] The Rust tests count 1,123 before and 1,124 after, one of them new → N/A — `cargo test --all-targets` prints the count.
+- [x] A test file that is not in the list stops the check → `tests/suite/main.rs::every_test_file_is_listed`.
+- [x] The packed program still installs from source and answers → N/A — `tests/npm/test-npx-local.js` is itself the proof.
+- [x] The audit still reads the advisories → N/A — the Security workflow runs it.
+- [x] Version 0.0.84 is the same in all version files → `tests/js/release-guards.test.mjs::version sync accepts matching manifests and lockfile`.
 
 ## Baseline + execution
 
@@ -47,9 +47,9 @@ N/A — command-line tool with no visual surface.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
-E2E: Pending
+Result: Passed
+Evidence: `cargo test --all-targets` passes with 1,124 tests, and its build took 64 s on the machine of the baseline. With a test file that is not in the list the new test failed and named it. The Security workflow passed in 10 s.
+E2E: Passed — `tests/npm/test-npx-local.js` packs the program, installs it from source and gets the MCP answer and the help text, in 42 s.
 Real service: N/A — no changed code calls an outside service.
 Retro: No repeated failure.
 
