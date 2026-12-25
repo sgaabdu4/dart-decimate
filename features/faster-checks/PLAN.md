@@ -15,7 +15,7 @@ Deliverables: None
 
 Owners: `tests/suite/` (Rust tests of the command line), `Cargo.toml` (build settings, version), `tests/npm/test-npx-local.js` (install test), `.github/workflows/security.yml` (audit).
 Same cause: N/A — no bug. The other build steps were measured; the release build of the performance test must stay optimized.
-Single source: `tests/suite/main.rs` lists the test files. The compiler reads only files in that list, so a new file needs a line there.
+Single source: `tests/suite/main.rs` lists the test files. The compiler reads only files in that list, so a new file needs a line there; a test names a file without one.
 
 ## Decisions + authorization
 
@@ -25,7 +25,8 @@ Authority: The owner asked on 25 December 2026 for faster checks in every projec
 
 ## Acceptance + steps
 
-- [ ] The Rust tests count 1,123 before and after → N/A — `cargo test --all-targets` prints the count.
+- [ ] The Rust tests count 1,123 before and 1,124 after, one of them new → N/A — `cargo test --all-targets` prints the count.
+- [ ] A test file that is not in the list stops the check → `tests/suite/main.rs::every_test_file_is_listed`.
 - [ ] The packed program still installs from source and answers → N/A — `tests/npm/test-npx-local.js` is itself the proof.
 - [ ] The audit still reads the advisories → N/A — the Security workflow runs it.
 - [ ] Version 0.0.84 is the same in all version files → `tests/js/release-guards.test.mjs::version sync accepts matching manifests and lockfile`.

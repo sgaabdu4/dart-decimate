@@ -3,7 +3,7 @@ use std::fs;
 use dart_decimate::cli::run_from;
 use serde_json::Value;
 
-const ROWS: &str = include_str!("fixtures/process-exec-rows.json");
+const ROWS: &str = include_str!("../fixtures/process-exec-rows.json");
 
 #[test]
 fn process_calls_are_safe_only_with_fixed_executables_and_placed_variable_arguments()

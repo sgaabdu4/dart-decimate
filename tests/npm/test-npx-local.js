@@ -40,7 +40,11 @@ const result = spawnSync(
     cwd: tempDir,
     input: initialize,
     encoding: "utf8",
-    env: { ...npmEnv, DART_DECIMATE_SKIP_DOWNLOAD: "1" },
+    env: {
+      ...npmEnv,
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0",
+      DART_DECIMATE_SKIP_DOWNLOAD: "1",
+    },
   },
 );
 if (result.stderr) {
