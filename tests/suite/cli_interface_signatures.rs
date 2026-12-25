@@ -4,7 +4,7 @@ use dart_decimate::cli::run_from;
 use serde_json::Value;
 
 const SOURCE: &str =
-    include_str!("fixtures/interface-signatures/lib/interface_signature_repro.dart");
+    include_str!("../fixtures/interface-signatures/lib/interface_signature_repro.dart");
 
 #[test]
 fn interface_signatures_do_not_fail_check_or_dupes() -> Result<(), Box<dyn std::error::Error>> {

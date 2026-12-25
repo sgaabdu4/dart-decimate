@@ -1,6 +1,6 @@
 {
   "name": "dart-decimate",
-  "version": "0.0.83",
+  "version": "0.0.84",
   "description": "Rust-native codebase intelligence for Dart and Flutter module graphs.",
   "license": "MIT",
   "bin": {
@@ -55,7 +55,7 @@
     "access": "public"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@types/node": "26.6.12"
   }
 }

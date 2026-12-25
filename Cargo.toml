@@ -1,6 +1,6 @@
 [package]
 name = "dart-decimate"
-version = "0.0.83"
+version = "0.0.84"
 edition = "2024"
 rust-version = "1.90"
 description = "Rust-native codebase intelligence for Dart and Flutter module graphs."
@@ -27,6 +27,9 @@ thiserror = "2"
 toml = "1.1"
 tree-sitter = "0.27"
 tree-sitter-dart = "0.2"
+
+[profile.test]
+debug = false
 
 [lints.rust]
 unsafe_code = "forbid"
