@@ -32,15 +32,7 @@ function run(files, args) {
 
 /** @param {Record<string, string>} files */
 function strictCheck(files) {
-  return run(files, [
-    "check",
-    "$ROOT",
-    "--threshold",
-    "0",
-    "--strict",
-    "--format",
-    "json",
-  ]);
+  return run(files, ["check", "$ROOT", "--threshold", "0", "--strict", "--format", "json"]);
 }
 
 /** @param {any} report @returns {string[]} */
@@ -54,27 +46,23 @@ const OVERRIDE_LOCK =
 const OVERRIDE_GRAPH =
   '{"roots":["app"],"packages":[{"name":"app","dependencies":["helper"],"devDependencies":[]},{"name":"helper","dependencies":[]},{"name":"spare","dependencies":[]}],"configVersion":1}';
 
-const CRAP_LCOV =
-  "SF:lib/main.dart\nDA:2,0\nDA:3,0\nDA:4,0\nDA:5,0\nend_of_record\n";
+const CRAP_LCOV = "SF:lib/main.dart\nDA:2,0\nDA:3,0\nDA:4,0\nDA:5,0\nend_of_record\n";
 
 const CRAP_SOURCE =
   "void uncovered(List<int> items) {\n  if (items.isEmpty) return;\n  for (final item in items) {\n    if (item.isEven) return;\n  }\n}\n";
 
 /** @param {number} limit */
 function crapRun(limit) {
-  return run(
-    { "lib/main.dart": CRAP_SOURCE, "coverage/lcov.info": CRAP_LCOV },
-    [
-      "health",
-      "$ROOT",
-      "--format",
-      "json",
-      "--coverage",
-      "coverage/lcov.info",
-      "--max-crap",
-      String(limit),
-    ],
-  );
+  return run({ "lib/main.dart": CRAP_SOURCE, "coverage/lcov.info": CRAP_LCOV }, [
+    "health",
+    "$ROOT",
+    "--format",
+    "json",
+    "--coverage",
+    "coverage/lcov.info",
+    "--max-crap",
+    String(limit),
+  ]);
 }
 
 test("an unused public method of a plain class fails the strict check", () => {
@@ -93,10 +81,8 @@ test("an unused public method of a plain class fails the strict check", () => {
 test("an unused member finding names the visibility of the member", () => {
   const { report } = strictCheck({
     "pubspec.yaml": "name: app\n",
-    "lib/main.dart":
-      "import 'src/cleaner.dart';\n\nvoid main() {\n  Cleaner();\n}\n",
-    "lib/src/cleaner.dart":
-      "class Cleaner {\n  int spare() => 1;\n\n  int _hidden() => 2;\n}\n",
+    "lib/main.dart": "import 'src/cleaner.dart';\n\nvoid main() {\n  Cleaner();\n}\n",
+    "lib/src/cleaner.dart": "class Cleaner {\n  int spare() => 1;\n\n  int _hidden() => 2;\n}\n",
   });
 
   const messages = report.findings.map(
@@ -170,8 +156,7 @@ test("a class member that another file uses keeps the strict check green", () =>
     "pubspec.yaml": "name: app\n",
     "lib/main.dart":
       "import 'src/cleaner.dart';\n\nvoid main() {\n  print(Cleaner().clean(' x '));\n}\n",
-    "lib/src/cleaner.dart":
-      "class Cleaner {\n  String clean(String text) => text.trim();\n}\n",
+    "lib/src/cleaner.dart": "class Cleaner {\n  String clean(String text) => text.trim();\n}\n",
   });
 
   assert.equal(status, 0);
@@ -228,9 +213,7 @@ test("an override that the dependency graph never reaches fails the strict check
   });
 
   assert.equal(status, 1);
-  assert.ok(
-    ruleIds(report).includes("dart-decimate/unused-dependency-override"),
-  );
+  assert.ok(ruleIds(report).includes("dart-decimate/unused-dependency-override"));
 });
 
 test("an override stays when the dependency graph file is missing", () => {
@@ -256,9 +239,7 @@ test("a blank string override fails the strict check as misconfigured", () => {
   });
 
   assert.equal(status, 1);
-  assert.ok(
-    ruleIds(report).includes("dart-decimate/misconfigured-dependency-override"),
-  );
+  assert.ok(ruleIds(report).includes("dart-decimate/misconfigured-dependency-override"));
 });
 
 test("two workspace packages that depend on each other fail the strict check", () => {
@@ -269,13 +250,10 @@ test("two workspace packages that depend on each other fail the strict check", (
       "name: a\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\ndependencies:\n  b:\n    path: ../b\n",
     "packages/b/pubspec.yaml":
       "name: b\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\ndependencies:\n  a:\n    path: ../a\n",
-    "packages/a/lib/a.dart":
-      "import 'package:b/b.dart';\n\nString fa() => fb();\n",
-    "packages/b/lib/b.dart":
-      "import 'package:a/other.dart';\n\nString fb() => other();\n",
+    "packages/a/lib/a.dart": "import 'package:b/b.dart';\n\nString fa() => fb();\n",
+    "packages/b/lib/b.dart": "import 'package:a/other.dart';\n\nString fb() => other();\n",
     "packages/a/lib/other.dart": "String other() => 'o';\n",
-    "packages/a/bin/main.dart":
-      "import 'package:a/a.dart';\n\nvoid main() {\n  print(fa());\n}\n",
+    "packages/a/bin/main.dart": "import 'package:a/a.dart';\n\nvoid main() {\n  print(fa());\n}\n",
   });
 
   assert.equal(status, 1);
@@ -288,13 +266,10 @@ test("workspace packages with one-way dependencies keep the strict check green",
       "name: root\nenvironment:\n  sdk: ^3.6.0\nworkspace:\n  - packages/a\n  - packages/b\n",
     "packages/a/pubspec.yaml":
       "name: a\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\ndependencies:\n  b:\n    path: ../b\n",
-    "packages/b/pubspec.yaml":
-      "name: b\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\n",
-    "packages/a/lib/a.dart":
-      "import 'package:b/b.dart';\n\nString fa() => fb();\n",
+    "packages/b/pubspec.yaml": "name: b\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\n",
+    "packages/a/lib/a.dart": "import 'package:b/b.dart';\n\nString fa() => fb();\n",
     "packages/b/lib/b.dart": "String fb() => 'b';\n",
-    "packages/a/bin/main.dart":
-      "import 'package:a/a.dart';\n\nvoid main() {\n  print(fa());\n}\n",
+    "packages/a/bin/main.dart": "import 'package:a/a.dart';\n\nvoid main() {\n  print(fa());\n}\n",
   });
 
   assert.equal(status, 0);
@@ -308,13 +283,10 @@ test("a package loop that only a dev dependency closes keeps the strict check gr
       "name: a\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\ndependencies:\n  b:\n    path: ../b\n",
     "packages/b/pubspec.yaml":
       "name: b\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\ndev_dependencies:\n  a:\n    path: ../a\n",
-    "packages/a/lib/a.dart":
-      "import 'package:b/b.dart';\n\nString fa() => fb();\n",
+    "packages/a/lib/a.dart": "import 'package:b/b.dart';\n\nString fa() => fb();\n",
     "packages/b/lib/b.dart": "String fb() => 'b';\n",
-    "packages/b/test/b_test.dart":
-      "import 'package:a/a.dart';\n\nvoid main() {\n  fa();\n}\n",
-    "packages/a/bin/main.dart":
-      "import 'package:a/a.dart';\n\nvoid main() {\n  print(fa());\n}\n",
+    "packages/b/test/b_test.dart": "import 'package:a/a.dart';\n\nvoid main() {\n  fa();\n}\n",
+    "packages/a/bin/main.dart": "import 'package:a/a.dart';\n\nvoid main() {\n  print(fa());\n}\n",
   });
 
   assert.equal(status, 0);
@@ -328,11 +300,9 @@ test("a manifest-only package loop with no lib import is not a package cycle", (
       "name: a\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\ndependencies:\n  b:\n    path: ../b\n",
     "packages/b/pubspec.yaml":
       "name: b\nresolution: workspace\nenvironment:\n  sdk: ^3.6.0\ndependencies:\n  a:\n    path: ../a\n",
-    "packages/a/lib/a.dart":
-      "import 'package:b/b.dart';\n\nString fa() => fb();\n",
+    "packages/a/lib/a.dart": "import 'package:b/b.dart';\n\nString fa() => fb();\n",
     "packages/b/lib/b.dart": "String fb() => 'b';\n",
-    "packages/a/bin/main.dart":
-      "import 'package:a/a.dart';\n\nvoid main() {\n  print(fa());\n}\n",
+    "packages/a/bin/main.dart": "import 'package:a/a.dart';\n\nvoid main() {\n  print(fa());\n}\n",
   });
 
   assert.ok(!ruleIds(report).includes("dart-decimate/package-cycle"));

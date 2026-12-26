@@ -64,10 +64,7 @@ test("postinstall stops after five redirects", async () => {
 
   assert.equal(result.status, 127);
   assert.equal(hops, 6);
-  assert.match(
-    result.stderr,
-    /too many redirects while downloading \S+\/hop-6/,
-  );
+  assert.match(result.stderr, /too many redirects while downloading \S+\/hop-6/);
 });
 
 test("postinstall rejects an asset that is not a gzip tarball", async () => {

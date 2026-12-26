@@ -33,11 +33,9 @@ test("check scans the Flutter fixture app within the latency budget", () => {
 });
 
 function runCheck() {
-  const result = spawnSync(
-    binary,
-    ["check", fixture, "--format", "json", "--quiet"],
-    { encoding: "utf8" },
-  );
+  const result = spawnSync(binary, ["check", fixture, "--format", "json", "--quiet"], {
+    encoding: "utf8",
+  });
   assert.equal(result.status, 0, result.stderr);
   assert.partialDeepStrictEqual(JSON.parse(result.stdout), {
     verdict: "pass",

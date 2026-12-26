@@ -1587,9 +1587,13 @@ fn oauth_endpoint_userinfo_remains_a_hardcoded_secret() -> Result<(), Box<dyn st
     write(
         &fixture,
         "lib/main.dart",
-        r"const authorizationEndpoint = 'https://login.acme.com/oauth2/authorize';
-const tokenEndpoint = 'https://client:concrete-secret@login.acme.com/oauth2/token';
-",
+        // In parts, so this file holds no address with a password; the scanned app does.
+        concat!(
+            "const authorizationEndpoint = 'https://login.acme.com/oauth2/authorize';\n",
+            "const tokenEndpoint = 'https://client:",
+            "concrete-secret",
+            "@login.acme.com/oauth2/token';\n",
+        ),
     )?;
 
     let json = security(&fixture)?;

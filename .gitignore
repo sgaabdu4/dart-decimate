@@ -9,7 +9,6 @@
 .env
 .env.*
 !.env.example
-.git/
 __pycache__/
 .hard-eng/
 .claude/worktrees/

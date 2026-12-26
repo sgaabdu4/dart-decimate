@@ -180,73 +180,68 @@ fn run_pr_bump_script(root: &Path) -> Result<std::process::Output, Box<dyn std::
         .output()?)
 }
 
-fn shared_gate_command(
-    gates: &serde_json::Value,
-    name: &str,
-) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let gate = gates["shared"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|gate| gate["name"] == name)
-        .ok_or_else(|| missing(name))?;
-    Ok(serde_json::from_value(gate["command"].clone())?)
-}
-
 #[test]
 fn pull_request_ci_requires_bumped_unpublished_versions() -> Result<(), Box<dyn std::error::Error>>
 {
+    let project = fs::read_to_string(".github/workflows/project.yml")?;
     let ci = fs::read_to_string(".github/workflows/ci.yml")?;
-    let gates: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string("hard-eng.gates.json")?)?;
     let package = fs::read_to_string("package.json")?;
     let template = fs::read_to_string(".github/pull_request_template.md")?;
-    let trigger = section_between(&ci, "on:\n", "\npermissions:")?;
-    let checkout = section_between(&ci, "      - name: Checkout", "\n\n")?;
-    let hard_eng_check = &ci[index_of(&ci, "      - name: Run Hard Eng checks")?..];
-    let docs_check = section_between(
-        &ci,
-        "      - name: Check release guards and secrets for docs-only changes",
-        "      - name: Run Hard Eng checks",
+    let trigger = section_between(&project, "on:\n", "\npermissions:")?;
+    let checkout = section_between(&project, "      - name: Checkout", "\n\n")?;
+    let guards = section_between(
+        &project,
+        "      - name: Check version sync and the previous names",
+        "      - name: Check the package contents",
     )?;
     let pre_commit = fs::read_to_string(".githooks/pre-commit")?;
 
     assert!(trigger.contains("  pull_request:\n    branches: [main]"));
+    assert!(trigger.contains("  push:\n    branches: [main]"));
     assert!(checkout.contains("fetch-depth: 0"));
-    assert!(hard_eng_check.contains(".hooks/hard-eng.py check --base \"$BASE_SHA\""));
-    assert!(docs_check.contains("if: steps.impact.outputs.docs_only == 'true'"));
-    assert!(docs_check.contains("BASE_SHA: ${{ github.event.pull_request.base.sha }}"));
+    assert!(ci.contains("  pull_request:\n"));
+    assert!(ci.contains("run: .he/hard-eng \"$COMMAND\" --base \"$BASE_SHA\""));
+    assert!(guards.contains("if: github.event_name == 'pull_request'\n"));
+    assert!(guards.contains("BASE_SHA: ${{ github.event.pull_request.base.sha }}"));
     let mut previous = 0;
     for command in [
         "node scripts/check-version-sync.mjs",
+        "node scripts/check-dart-decimate-migration.mjs",
         "node scripts/check-pr-version-bump.mjs",
         "node scripts/check-release-version.mjs",
-        ".hooks/hard-eng.py check --base \"$BASE_SHA\"",
     ] {
-        let position = index_of(docs_check, command)?;
+        let position = index_of(guards, command)?;
         assert!(position > previous);
         previous = position;
     }
+    let workflow: noyalib::Value = noyalib::from_str(&project)?;
+    let job = &workflow["jobs"]["project"];
+    assert_eq!(job["name"].as_str(), Some("Rust and npm checks"));
+    assert!(job.get("if").is_none());
+    assert!(job.get("continue-on-error").is_none());
+    for command in [
+        "cargo fmt --check",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo test --all-targets",
+        "bun pm pack --dry-run",
+        "bun run test:performance",
+        "node tests/npm/test-postinstall-prebuilt.js",
+        "node tests/npm/test-npx-prebuilt.js",
+        "node tests/npm/test-npx-local.js",
+        "bun run typecheck",
+        "shellcheck -- .githooks/pre-commit",
+    ] {
+        assert!(project.contains(command), "{command}");
+    }
+    assert!(!project.contains("continue-on-error"));
     assert!(pre_commit.contains("bun run version:check\nbun run migration:check"));
     assert!(!pre_commit.contains("bun run release:check"));
-    assert_eq!(
-        shared_gate_command(&gates, "version-bump")?,
-        ["node", "scripts/check-pr-version-bump.mjs"]
-    );
-    assert_eq!(
-        shared_gate_command(&gates, "release-version")?,
-        ["node", "scripts/check-release-version.mjs"]
-    );
     assert!(package.contains("\"version:bump:check\": \"node scripts/check-pr-version-bump.mjs\""));
-    assert!(!ci.contains("Package versions unchanged; skipping release version check."));
+    assert!(!project.contains("Package versions unchanged; skipping release version check."));
     assert!(template.contains(
         "This PR bumps both `Cargo.toml` and `package.json` to an unpublished `dart-decimate` version"
     ));
-    assert!(
-        template.contains(
-            "unless native Hard Eng verification proves a canonical scaffold-only update"
-        )
-    );
+    assert!(template.contains("unless it changes nothing that a release publishes"));
     assert!(!template.contains("Version is intentionally unchanged"));
 
     Ok(())
@@ -273,6 +268,24 @@ fn pr_version_bump_script_rejects_unchanged_or_downgraded_versions()
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+
+    write_versions(root, "1.2.3", "1.2.3")?;
+    fs::write(root.join("README.md"), "text only\n")?;
+    let output = run_pr_bump_script(root)?;
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("version bump ok: nothing to release against origin/main")
+    );
+
+    fs::create_dir(root.join("src"))?;
+    fs::write(root.join("src/lib.rs"), "// a program change\n")?;
+    let output = run_pr_bump_script(root)?;
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Cargo.toml version must be bumped: 1.2.3 -> 1.2.3")
     );
 
     write_versions(root, "1.2.3", "1.2.4")?;
@@ -318,6 +331,10 @@ fn pr_version_bump_script_rejects_unchanged_or_downgraded_versions()
 fn release_workflow_checks_existing_state_before_release_version()
 -> Result<(), Box<dyn std::error::Error>> {
     let release = fs::read_to_string(".github/workflows/release.yml")?;
+    let proof_index = index_of(
+        &release,
+        "      - name: Find whether there is something to release",
+    )?;
     let state_index = index_of(&release, "      - name: Check existing release state")?;
     let validate_index = index_of(&release, "      - name: Validate release candidate")?;
     let validate = section_between(
@@ -325,24 +342,38 @@ fn release_workflow_checks_existing_state_before_release_version()
         "      - name: Validate release candidate",
         "  build-assets:",
     )?;
-    let scaffold = section_between(
-        &release,
-        "      - name: Verify scaffold-only maintenance",
-        "      - name: Install Rust",
-    )?;
+    let checkout = section_between(&release, "    steps:\n      - name: Checkout", "  prepare:")?;
+    let prepare = &release[index_of(&release, "  prepare:")?..];
+    let prepare_checkout = section_between(prepare, "      - name: Checkout", "\n\n")?;
 
-    assert!(index_of(&release, "      - name: Verify scaffold-only maintenance")? < state_index);
-    assert!(scaffold.contains("BASE_SHA: ${{ github.event.before }}"));
-    assert!(scaffold.contains("export BASE_SHA=\"${BASE_SHA:-$(git rev-parse HEAD^)}\""));
-    assert!(!scaffold.contains("if:"));
-    assert!(state_index < validate_index);
-    assert!(release.contains("name: Rust and npm checks"));
-    assert!(validate.contains(".hooks/hard-eng.py check --base \"$BASE_SHA\""));
+    assert!(release.contains("  push:\n    branches: [main]"));
+    assert!(checkout.contains("persist-credentials: false"));
+    assert!(prepare_checkout.contains("fetch-depth: 0"));
+    let reject_index = index_of(&release, "      - name: Reject reused release tag")?;
+    let state = section_between(
+        &release,
+        "      - name: Check existing release state",
+        "      - name: Find whether there is something to release",
+    )?;
+    assert!(state_index < proof_index);
+    assert!(proof_index < reject_index);
+    assert!(reject_index < validate_index);
+    assert!(!state.contains("if: steps."));
     assert!(validate.contains("steps.state.outputs.npm_exists == 'true'"));
     assert!(validate.contains("steps.state.outputs.tag_points_at_head == 'true'"));
     assert!(validate.contains("BASE_SHA: ${{ github.event.before }}"));
-    assert!(validate.contains("if: steps.scaffold.outputs.scaffold_only != 'true'"));
-    assert!(!validate.contains("mise --no-config install"));
+    assert!(validate.contains("export BASE_SHA=\"${BASE_SHA:-$(git rev-parse HEAD^)}\""));
+    assert!(validate.contains("if: steps.release.outputs.release_needed != 'false'"));
+    let mut previous = 0;
+    for command in [
+        "node scripts/check-version-sync.mjs",
+        "node scripts/check-pr-version-bump.mjs",
+        "node scripts/check-release-version.mjs",
+    ] {
+        let position = index_of(validate, command)?;
+        assert!(position > previous);
+        previous = position;
+    }
     assert!(validate_index < index_of(&release, "      - name: Create and push verified tag")?);
 
     Ok(())
@@ -354,15 +385,30 @@ fn release_workflow_builds_and_publishes_the_verified_tag() -> Result<(), Box<dy
     let release = fs::read_to_string(".github/workflows/release.yml")?;
     let build = section_between(&release, "  build-assets:", "  release:")?;
     let publish = section_between(&release, "  release:", "      - name: Publish to npm")?;
+    let workflow: noyalib::Value = noyalib::from_str(&release)?;
+    let checks = &workflow["jobs"]["checks"];
 
+    assert_eq!(
+        checks["name"].as_str(),
+        Some("Wait for the checks of this commit")
+    );
+    assert!(checks.get("if").is_none());
+    assert!(checks.get("continue-on-error").is_none());
+    assert_eq!(checks["permissions"]["actions"].as_str(), Some("read"));
+    assert_eq!(checks["permissions"]["contents"].as_str(), Some("read"));
+    assert!(release.contains("run: .github/scripts/wait_for_checks.sh"));
+    assert_eq!(
+        workflow["jobs"]["prepare"]["needs"].as_str(),
+        Some("checks")
+    );
     assert!(build.contains("needs: prepare"));
-    assert!(build.contains("if: needs.prepare.outputs.scaffold_only != 'true'"));
+    assert!(build.contains("if: needs.prepare.outputs.release_needed != 'false'"));
     assert!(build.contains("windows-latest"));
     assert!(build.contains("    defaults:\n      run:\n        shell: bash\n"));
     assert!(build.contains("ref: ${{ github.sha }}"));
     assert!(build.contains("git rev-parse HEAD"));
     assert!(publish.contains("needs: [prepare, build-assets]"));
-    assert!(publish.contains("if: needs.prepare.outputs.scaffold_only != 'true'"));
+    assert!(publish.contains("if: needs.prepare.outputs.release_needed != 'false'"));
     assert!(publish.contains("ref: ${{ github.sha }}"));
     assert!(publish.contains("Verify Cargo and npm install parity"));
     assert!(publish.contains("DART_DECIMATE_CARGO_REV: ${{ github.sha }}"));
@@ -383,134 +429,247 @@ fn release_workflow_builds_and_publishes_the_verified_tag() -> Result<(), Box<dy
     Ok(())
 }
 
-#[test]
-fn scaffold_release_proof_requires_an_explicit_native_success()
--> Result<(), Box<dyn std::error::Error>> {
+/// The script of one step of the prepare job, as the workflow has it.
+fn prepare_script(id: &str) -> Result<String, Box<dyn std::error::Error>> {
     let release: noyalib::Value =
         noyalib::from_str(&fs::read_to_string(".github/workflows/release.yml")?)?;
     let prepare = &release["jobs"]["prepare"];
     assert!(prepare.get("if").is_none());
     assert_eq!(
-        prepare["outputs"]["scaffold_only"].as_str(),
-        Some("${{ steps.scaffold.outputs.scaffold_only }}")
+        prepare["outputs"]["release_needed"].as_str(),
+        Some("${{ steps.release.outputs.release_needed }}")
     );
-    let steps = prepare["steps"]
+    let step = prepare["steps"]
         .as_sequence()
-        .ok_or_else(|| missing("steps"))?;
-    let proof = steps
+        .ok_or_else(|| missing("steps"))?
         .iter()
-        .find(|step| step.get("id").and_then(noyalib::Value::as_str) == Some("scaffold"))
-        .ok_or_else(|| missing("scaffold"))?;
-    assert!(proof.get("if").is_none());
-    let run = proof["run"]
-        .as_str()
-        .ok_or_else(|| missing("proof script"))?;
-    let script = section_between(run, "import os\n", "\nPY\n")?;
-
-    for (result, expected) in [
-        ("return True", Some("true")),
-        ("return False", Some("false")),
-        ("return None", Some("false")),
-        ("return 'true'", Some("false")),
-        ("raise ValueError('verification unavailable')", None),
-    ] {
-        let fixture = tempfile::tempdir()?;
-        let root = fixture.path();
-        fs::create_dir(root.join(".hooks"))?;
-        fs::write(
-            root.join(".hooks/update.py"),
-            format!(
-                "def check_scaffold_update(root, base):\n    assert root.is_dir()\n    assert base == 'fixture-base'\n    print('native proof diagnostic')\n    {result}\n"
-            ),
-        )?;
-        let github_output = fixture.path().join("output");
-        fs::write(&github_output, "")?;
-        let output = common::isolated_command("python3")
-            .args(["-B", "-c", script])
-            .current_dir(root)
-            .env("BASE_SHA", "fixture-base")
-            .env("GITHUB_OUTPUT", &github_output)
-            .output()?;
-        let contents = fs::read_to_string(&github_output)?;
-        assert_eq!(output.status.success(), expected.is_some(), "{result}");
-        assert!(String::from_utf8_lossy(&output.stdout).contains("native proof diagnostic"));
-        if let Some(expected) = expected {
-            assert_eq!(contents, format!("scaffold_only={expected}\n"));
-        } else {
-            assert_eq!(contents, "");
-            assert!(String::from_utf8_lossy(&output.stderr).contains("verification unavailable"));
+        .find(|step| step.get("id").and_then(noyalib::Value::as_str) == Some(id))
+        .ok_or_else(|| missing(id))?;
+    assert!(step.get("if").is_none());
+    assert!(step.get("continue-on-error").is_none());
+    if id == "release" {
+        for (name, output) in [
+            ("NPM_EXISTS", "npm_exists"),
+            ("TAG_AT_HEAD", "tag_points_at_head"),
+        ] {
+            assert_eq!(
+                step["env"][name].as_str(),
+                Some(format!("${{{{ steps.state.outputs.{output} }}}}").as_str())
+            );
         }
     }
+    Ok(step["run"]
+        .as_str()
+        .ok_or_else(|| missing("step script"))?
+        .to_owned())
+}
+
+/// A repository with every published file, tagged as its released version.
+fn released_fixture() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    for directory in ["src", "npm", "assets", "scripts"] {
+        fs::create_dir(root.join(directory))?;
+    }
+    for script in ["release-needed.mjs", "released-head.mjs"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
+        fs::copy(source.join(script), root.join("scripts").join(script))?;
+    }
+    write_versions(root, "1.2.3", "1.2.3")?;
+    for file in [
+        "Cargo.lock",
+        "src/lib.rs",
+        "npm/cli.js",
+        "assets/a",
+        "LICENSE",
+    ] {
+        fs::write(root.join(file), "released\n")?;
+    }
+    run_git(root, &["init", "-q"])?;
+    run_git(root, &["config", "user.email", "test@example.com"])?;
+    run_git(root, &["config", "user.name", "Test User"])?;
+    run_git(root, &["remote", "add", "origin", "."])?;
+    run_git(root, &["add", "."])?;
+    run_git(root, &["commit", "-qm", "release"])?;
+    run_git(root, &["tag", "-a", "v1.2.3", "-m", "v1.2.3"])?;
+    Ok(fixture)
+}
+
+/// Answers as `bun pm view` does, for each thing that a registry can say.
+const REGISTRY_STAND_IN: &str = r#"bun() {
+  case "$REGISTRY" in
+    published) echo 1.2.3 ;;
+    without-version) echo 'error: No version of "dart-decimate" satisfying "1.2.3" found' >&2; return 1 ;;
+    without-package) echo '404 Not Found: https://registry.npmjs.org/dart-decimate' >&2; return 1 ;;
+    *) echo 'error: 401 Unauthorized' >&2; return 1 ;;
+  esac
+}
+"#;
+
+fn run_step(
+    root: &Path,
+    script: &str,
+    environment: &[(&str, &str)],
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let github_output = root.join(".git/output");
+    fs::write(&github_output, "")?;
+    let mut command = common::isolated_command("bash");
+    command
+        .args(["-e", "-c", script])
+        .current_dir(root)
+        .env("GITHUB_OUTPUT", &github_output);
+    for (name, value) in environment {
+        command.env(name, value);
+    }
+    let output = command.output()?;
+    Ok((output.status.success(), fs::read_to_string(github_output)?))
+}
+
+fn head_of(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let output = common::isolated_git_command()
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .output()?;
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+/// Runs the state step and then the proof, with the outputs of the first as the workflow passes them.
+fn run_release_proof(
+    root: &Path,
+    registry: &str,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let state_script = format!("{REGISTRY_STAND_IN}{}", prepare_script("state")?);
+    let head = head_of(root)?;
+    let (passed, state) = run_step(
+        root,
+        &state_script,
+        &[
+            ("REGISTRY", registry),
+            ("TAG", "v1.2.3"),
+            ("VERSION", "1.2.3"),
+            ("GITHUB_SHA", &head),
+        ],
+    )?;
+    if !passed {
+        return Ok((false, state));
+    }
+    let value = |name: &str| {
+        state
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+            .unwrap_or_default()
+    };
+    run_step(
+        root,
+        &prepare_script("release")?,
+        &[
+            ("VERSION", "1.2.3"),
+            ("NPM_EXISTS", value("npm_exists")),
+            ("TAG_AT_HEAD", value("tag_points_at_head")),
+        ],
+    )
+}
+
+fn needed(answer: bool) -> (bool, String) {
+    (true, format!("release_needed={answer}\n"))
+}
+
+/// A released repository with one later commit that changes only text.
+fn text_change_after_release() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+    let fixture = released_fixture()?;
+    fs::write(fixture.path().join("README.md"), "text only\n")?;
+    run_git(fixture.path(), &["add", "README.md"])?;
+    run_git(fixture.path(), &["commit", "-qm", "text"])?;
+    Ok(fixture)
+}
+
+#[test]
+fn release_proof_requires_an_explicit_answer() -> Result<(), Box<dyn std::error::Error>> {
+    let unchanged = text_change_after_release()?;
+    assert_eq!(
+        run_release_proof(unchanged.path(), "published")?,
+        needed(false)
+    );
+
+    // A run that pushed the tag and then failed leaves the version missing on npm.
+    for registry in ["without-version", "without-package"] {
+        assert_eq!(
+            run_release_proof(unchanged.path(), registry)?,
+            needed(true),
+            "{registry}"
+        );
+    }
+    // A lookup that fails for another reason is an error, never an answer.
+    let (passed, outputs) = run_release_proof(unchanged.path(), "unreachable")?;
+    assert!(!passed);
+    assert!(!outputs.contains("npm_exists"));
+    assert!(!outputs.contains("release_needed"));
+
+    // A rerun of the released commit still repairs its release.
+    let rerun = released_fixture()?;
+    assert_eq!(run_release_proof(rerun.path(), "published")?, needed(true));
+
+    let unknown_base = text_change_after_release()?;
+    run_git(unknown_base.path(), &["tag", "-d", "v1.2.3"])?;
+    assert_eq!(
+        run_release_proof(unknown_base.path(), "published")?,
+        needed(true)
+    );
+
+    // A failing proof writes no answer, and an absent answer releases nothing unchecked.
+    let broken = text_change_after_release()?;
+    let root = broken.path();
+    run_git(root, &["rm", "-q", "--cached", "package.json"])?;
+    run_git(root, &["commit", "-qm", "no manifest"])?;
+    run_git(root, &["tag", "-f", "-a", "v1.2.3", "-m", "v1.2.3"])?;
+    run_git(root, &["commit", "-qm", "later", "--allow-empty"])?;
+    assert_eq!(
+        run_release_proof(root, "published")?,
+        (false, String::new())
+    );
+
     Ok(())
 }
 
 #[test]
-fn scaffold_release_proof_keeps_unverified_changes_on_the_full_path()
+fn release_proof_keeps_every_published_change_on_the_full_path()
 -> Result<(), Box<dyn std::error::Error>> {
-    let release = fs::read_to_string(".github/workflows/release.yml")?;
-    let script = section_between(&release, "          import os\n", "          PY\n")?
-        .lines()
-        .map(|line| line.strip_prefix("          ").unwrap_or(line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join(".hooks");
-
-    for extra in [
+    for changed in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "src/lib.rs",
+        "npm/cli.js",
+        "assets/a",
+        "LICENSE",
         "package.json",
-        "hard-eng.gates.json",
-        "dirty",
-        "unknown-base",
     ] {
-        let fixture = tempfile::tempdir()?;
-        let root = fixture.path();
-        fs::create_dir(root.join(".hooks"))?;
-        let marker = root.join(".hooks/hard-eng-source.json");
-        fs::write(&marker, format!("{{\"revision\":\"{}\"}}", "a".repeat(40)))?;
-        run_git(root, &["init", "-q"])?;
-        run_git(root, &["config", "user.email", "test@example.com"])?;
-        run_git(root, &["config", "user.name", "Test User"])?;
-        run_git(root, &["add", "."])?;
-        run_git(root, &["commit", "-qm", "base"])?;
-        fs::write(&marker, format!("{{\"revision\":\"{}\"}}", "b".repeat(40)))?;
-        if extra != "dirty" {
-            if extra != "unknown-base" {
-                fs::write(root.join(extra), "{}\n")?;
+        for committed in [true, false] {
+            // HEAD is past the tag, so only the change itself can ask for the release.
+            let fixture = text_change_after_release()?;
+            let root = fixture.path();
+            if changed == "package.json" {
+                fs::write(
+                    root.join(changed),
+                    "{\"name\":\"dart-decimate\",\"version\":\"1.2.3\",\
+\"scripts\":{\"postinstall\":\"node npm/cli.js\"}}\n",
+                )?;
+            } else {
+                let mut contents = fs::read_to_string(root.join(changed))?;
+                contents.push_str("# changed\n");
+                fs::write(root.join(changed), contents)?;
             }
-            run_git(root, &["add", "."])?;
-            run_git(root, &["commit", "-qm", "mixed change"])?;
+            // Documents beside it never turn a program change into nothing to release.
+            fs::write(root.join("README.md"), "more text\n")?;
+            if committed {
+                run_git(root, &["add", "."])?;
+                run_git(root, &["commit", "-qm", "mixed change"])?;
+            }
+            assert_eq!(
+                run_release_proof(root, "published")?,
+                needed(true),
+                "{changed} committed={committed}"
+            );
         }
-        let github_output = root.join(".git/output");
-        let output = common::isolated_command("python3")
-            .args([
-                "-B",
-                "-c",
-                "from unittest.mock import patch\nimport sys\nwith patch('update.verified_revision', side_effect=AssertionError('unverified input reached upstream lookup')):\n    exec(sys.argv[1])",
-                &script,
-            ])
-            .current_dir(root)
-            .env("PYTHONPATH", &hooks)
-            .env(
-                "BASE_SHA",
-                if extra == "unknown-base" {
-                    "missing"
-                } else if extra == "dirty" {
-                    "HEAD"
-                } else {
-                    "HEAD^"
-                },
-            )
-            .env("GITHUB_OUTPUT", &github_output)
-            .output()?;
-        assert!(
-            output.status.success(),
-            "{extra}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(
-            fs::read_to_string(github_output)?,
-            "scaffold_only=false\n",
-            "{extra}"
-        );
     }
     Ok(())
 }

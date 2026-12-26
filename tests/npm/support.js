@@ -11,17 +11,12 @@ const BINARIES = ["dart-decimate", "dart-decimate-mcp"];
 
 /** @param {unknown} value @param {string | number} key @returns {unknown} */
 function property(value, key) {
-  return typeof value === "object" && value !== null
-    ? Reflect.get(value, key)
-    : undefined;
+  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 }
 
 /** @param {string} file */
 function readVersion(file) {
-  const version = property(
-    JSON.parse(fs.readFileSync(file, "utf8")),
-    "version",
-  );
+  const version = property(JSON.parse(fs.readFileSync(file, "utf8")), "version");
   if (typeof version === "string") {
     return version;
   }
@@ -39,15 +34,11 @@ function packedFilename(stdout) {
 
 /** @param {string} destination @param {NodeJS.ProcessEnv} [env] */
 function packWithNpm(destination, env = process.env) {
-  return spawnSync(
-    "npm",
-    ["pack", "--json", "--pack-destination", destination],
-    {
-      cwd: root,
-      encoding: "utf8",
-      env,
-    },
-  );
+  return spawnSync("npm", ["pack", "--json", "--pack-destination", destination], {
+    cwd: root,
+    encoding: "utf8",
+    env,
+  });
 }
 
 /** @param {string} destination */
@@ -70,10 +61,7 @@ function releaseAssetName() {
 
 /** @param {ChildResult} result @param {string} label */
 function failureText(result, label) {
-  return (
-    [result.error?.message, result.stderr].find(Boolean) ??
-    `${label} exited ${result.status}`
-  );
+  return [result.error?.message, result.stderr].find(Boolean) ?? `${label} exited ${result.status}`;
 }
 
 /** @param {ChildResult} result @param {string} label */
@@ -128,11 +116,9 @@ function buildAsset(tempRoot, assetName, scriptFor) {
   }
   const assetPath = path.join(assetDir, assetName);
   const members = BINARIES.map(executableName);
-  const archive = spawnSync(
-    "tar",
-    ["-czf", assetPath, "-C", payloadDir, ...members],
-    { encoding: "utf8" },
-  );
+  const archive = spawnSync("tar", ["-czf", assetPath, "-C", payloadDir, ...members], {
+    encoding: "utf8",
+  });
   assertSucceeded(archive, "tar");
   return assetPath;
 }
@@ -149,9 +135,7 @@ async function withAssetServer(assetPath, version, run) {
     response.writeHead(200, { "content-type": "application/gzip" });
     fs.createReadStream(assetPath).pipe(response);
   });
-  await new Promise((resolve) =>
-    server.listen(0, "127.0.0.1", () => resolve(undefined)),
-  );
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
   try {
     const address = server.address();
     if (address === null || typeof address === "string") {

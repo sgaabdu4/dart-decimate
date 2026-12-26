@@ -695,10 +695,13 @@ Current source version: `0.0.84`.
 
 After the first public release, changes should go through pull requests. PRs to
 `main` must bump both `Cargo.toml` and `package.json` above the base branch and to
-an unpublished npm version. The sole exception is a canonical, committed Hard
-Eng scaffold update verified by its native check. That verification keeps the
-required Rust and npm check active while skipping unchanged release artifacts;
-mixed product, configuration, or documentation changes take the normal path.
+an unpublished npm version. The sole exception is a change with nothing to
+release: `Cargo.toml`, `Cargo.lock`, `src`, `npm`, `assets` and `LICENSE` are
+the same as before, and `package.json` differs at most in `packageManager`, in
+its development dependencies and in scripts that an installer does not run. A merge with nothing
+to release builds and publishes nothing. `README.md` is in the npm package but
+does not count: a change of only README text reaches npm with the next release.
+A version that is not on npm never counts as nothing to release.
 
 To release a new version:
 
@@ -707,8 +710,9 @@ To release a new version:
 2. Open a PR.
 3. Let CI pass.
 4. Merge to `main`.
-5. GitHub Actions validates the merged commit, builds every release asset, and
-   compares a Cargo install from that exact commit with the npm tarball.
+5. GitHub Actions waits for the checks of the merged commit, validates it,
+   builds every release asset, and compares a Cargo install from that exact
+   commit with the npm tarball.
 6. Only after that parity check passes, GitHub Actions tags the verified commit
    as `vX.Y.Z`, creates or updates the GitHub release, and publishes
    `dart-decimate@X.Y.Z`.
@@ -717,9 +721,8 @@ Release reruns for the same commit may update GitHub release assets. If the npm
 package already exists for that commit, the publish step is skipped; a reused tag
 or npm version from another commit fails.
 
-Local hooks block direct pushes to `main`, fetch the configured base ref when
-needed, and run the same version, release, lint, Fallow, package, and test gates
-defined in `hard-eng.gates.json`.
+Hard Eng runs its checks before a push and in CI. The `project` workflow runs
+the Rust, package, version and release checks listed in [docs/ci.md](docs/ci.md).
 
 ## License
 

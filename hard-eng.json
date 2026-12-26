@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "base_branch": "main",
+  "prepare": [
+    "cargo build --release --locked"
+  ]
+}

@@ -96,6 +96,8 @@ export async function runNode(args, options = {}) {
     }
     await new Promise((resolve) => setImmediate(resolve));
   } finally {
+    // A script that exited stays in the cache as failed, and a later import of it would do nothing.
+    delete require.cache[script];
     process.chdir(saved.cwd);
     for (const name of Object.keys(process.env)) {
       delete process.env[name];
@@ -113,9 +115,7 @@ export async function runNode(args, options = {}) {
 /** @template T @param {import("node:http").RequestListener} handler @param {(baseUrl: string) => Promise<T>} use @returns {Promise<T>} */
 export async function withServer(handler, use) {
   const server = createServer(handler);
-  await new Promise((resolve) =>
-    server.listen(0, "127.0.0.1", () => resolve(undefined)),
-  );
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
   const address = server.address();
   if (address === null || typeof address === "string") {
     throw new Error("test server is not listening on a TCP port");

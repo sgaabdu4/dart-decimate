@@ -61,8 +61,6 @@ function assertPrebuiltRan(result) {
     throw new Error("npx did not execute the downloaded prebuilt binary");
   }
   if (result.stderr.includes("Rust/Cargo")) {
-    throw new Error(
-      "npx attempted the Cargo fallback even though a prebuilt binary was available",
-    );
+    throw new Error("npx attempted the Cargo fallback even though a prebuilt binary was available");
   }
 }
