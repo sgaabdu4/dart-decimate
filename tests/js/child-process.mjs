@@ -1,14 +1,16 @@
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { delimiter, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { format } from "node:util";
 
 /** @typedef {{ status: number, stdout: string, stderr: string }} NodeResult */
 
-/** Git variables a hook exports; tests drop them so fixture repositories stay isolated. */
-export const cleanEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-);
+/** Git variables a hook exports; tests drop them so fixture repositories stay isolated. The scripts start `bun` by its name, so the Bun that runs the tests comes first. @type {NodeJS.ProcessEnv} */
+export const cleanEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  PATH: [dirname(process.execPath), process.env.PATH].join(delimiter),
+};
 
 class ExitSignal extends Error {}
 
