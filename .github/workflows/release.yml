@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read # Jobs read the source unless they raise their own permissions.
-  checks: read # Verify the installed Hard Eng release.
 
 env:
   RUST_TOOLCHAIN: stable
@@ -17,12 +16,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checks:
+    name: Wait for the checks of this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    permissions:
+      actions: read # Read the runs of ci.yml and project.yml for this commit.
+      contents: read # Check out the script that waits.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Wait for ci.yml and project.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS_TRIES: "270"
+        run: .github/scripts/wait_for_checks.sh
+
   prepare:
-    name: Rust and npm checks
+    name: Release state and guards
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      scaffold_only: ${{ steps.scaffold.outputs.scaffold_only }}
+      release_needed: ${{ steps.release.outputs.release_needed }}
       npm_exists: ${{ steps.state.outputs.npm_exists }}
       tag_exists: ${{ steps.state.outputs.tag_exists }}
       tag: ${{ steps.version.outputs.tag }}
@@ -40,40 +59,7 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Verify scaffold-only maintenance
-        id: scaffold
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.before }}
-          MISE_FETCH_REMOTE_VERSIONS_CACHE: 0s
-          MISE_PREFER_OFFLINE: 'false'
-          MISE_USE_VERSIONS_HOST: 'false'
-          MISE_MINIMUM_RELEASE_AGE: 0s
-        run: |
-          export BASE_SHA="${BASE_SHA:-$(git rev-parse HEAD^)}"
-          bun x --package="@jdxcode/mise-linux-${RUNNER_ARCH,,}@latest" mise --no-config install uv@latest python@3.12
-          MISE_FETCH_REMOTE_VERSIONS_CACHE=1h bun x --package="@jdxcode/mise-linux-${RUNNER_ARCH,,}@latest" mise --no-config exec uv@latest python@3.12 -- uv run --no-project --with pyyaml python - <<'PY'
-          import os
-          import sys
-          from pathlib import Path
-
-          sys.path.insert(0, '.hooks')
-          from update import check_scaffold_update
-
-          scaffold_only = check_scaffold_update(Path.cwd(), os.environ['BASE_SHA']) is True
-          with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
-              output.write(f'scaffold_only={str(scaffold_only).lower()}\n')
-          PY
-
-      - name: Install Rust
-        if: steps.scaffold.outputs.scaffold_only != 'true'
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
-          rustup default "$RUST_TOOLCHAIN"
-
       - name: Resolve version
-        if: steps.scaffold.outputs.scaffold_only != 'true'
         id: version
         run: |
           VERSION="$(node -p "require('./package.json').version")"
@@ -81,12 +67,12 @@ jobs:
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Check existing release state
-        if: steps.scaffold.outputs.scaffold_only != 'true'
         id: state
         env:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          git fetch --force --tags origin
           tag_commit="$(git rev-list -n 1 "$TAG" 2>/dev/null || true)"
           if [ -n "$tag_commit" ]; then
             echo "tag_exists=true" >> "$GITHUB_OUTPUT"
@@ -100,14 +86,33 @@ jobs:
             echo "tag_points_at_head=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if bun pm view "dart-decimate@$VERSION" version >/dev/null 2>&1; then
+          # Only "not found" means missing; any other failure stops the run.
+          if answer="$(bun pm view "dart-decimate@$VERSION" version 2>&1)"; then
             echo "npm_exists=true" >> "$GITHUB_OUTPUT"
-          else
+          elif grep -Eq '404 Not Found|No version of .* satisfying .* found' <<< "$answer"; then
             echo "npm_exists=false" >> "$GITHUB_OUTPUT"
+          else
+            printf 'could not look up dart-decimate@%s on npm\n%s\n' "$VERSION" "$answer"
+            exit 1
           fi
 
+      # Nothing to release: the version is on npm, this commit is not its tagged one, and no published file changed since the tag.
+      - name: Find whether there is something to release
+        id: release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NPM_EXISTS: ${{ steps.state.outputs.npm_exists }}
+          TAG_AT_HEAD: ${{ steps.state.outputs.tag_points_at_head }}
+        run: |
+          if [ "$NPM_EXISTS" != "true" ] || [ "$TAG_AT_HEAD" = "true" ]; then
+            release_needed=true
+          else
+            release_needed="$(node scripts/release-needed.mjs "v$VERSION")"
+          fi
+          echo "release_needed=$release_needed" >> "$GITHUB_OUTPUT"
+
       - name: Reject reused release tag
-        if: steps.state.outputs.tag_exists == 'true' && steps.state.outputs.tag_points_at_head == 'false'
+        if: steps.release.outputs.release_needed != 'false' && steps.state.outputs.tag_exists == 'true' && steps.state.outputs.tag_points_at_head == 'false'
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
@@ -115,7 +120,7 @@ jobs:
           exit 1
 
       - name: Reject reused package version
-        if: steps.state.outputs.npm_exists == 'true' && steps.state.outputs.tag_points_at_head == 'false'
+        if: steps.release.outputs.release_needed != 'false' && steps.state.outputs.npm_exists == 'true' && steps.state.outputs.tag_points_at_head == 'false'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -123,24 +128,20 @@ jobs:
           exit 1
 
       - name: Validate release candidate
-        if: steps.scaffold.outputs.scaffold_only != 'true'
+        if: steps.release.outputs.release_needed != 'false'
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.before }}
           DART_DECIMATE_ALLOW_EXISTING_VERSION: ${{ steps.state.outputs.npm_exists == 'true' && steps.state.outputs.tag_points_at_head == 'true' && '1' || '0' }}
-          MISE_FETCH_REMOTE_VERSIONS_CACHE: 0s
-          MISE_PREFER_OFFLINE: 'false'
-          MISE_USE_VERSIONS_HOST: 'false'
-          MISE_MINIMUM_RELEASE_AGE: 0s
         run: |
           export BASE_SHA="${BASE_SHA:-$(git rev-parse HEAD^)}"
-          MISE_FETCH_REMOTE_VERSIONS_CACHE=1h bun x --package="@jdxcode/mise-linux-${RUNNER_ARCH,,}@latest" mise --no-config exec uv@latest python@3.12 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA"
+          node scripts/check-version-sync.mjs
+          node scripts/check-pr-version-bump.mjs
+          node scripts/check-release-version.mjs
 
   build-assets:
     name: Build ${{ matrix.asset }}
     needs: prepare
-    if: needs.prepare.outputs.scaffold_only != 'true'
+    if: needs.prepare.outputs.release_needed != 'false'
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -233,7 +234,7 @@ jobs:
   release:
     name: Publish tagged source
     needs: [prepare, build-assets]
-    if: needs.prepare.outputs.scaffold_only != 'true'
+    if: needs.prepare.outputs.release_needed != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:

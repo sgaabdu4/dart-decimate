@@ -1,14 +1,16 @@
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { delimiter, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { format } from "node:util";
 
 /** @typedef {{ status: number, stdout: string, stderr: string }} NodeResult */
 
-/** Git variables a hook exports; tests drop them so fixture repositories stay isolated. */
-export const cleanEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-);
+/** Git variables a hook exports; tests drop them so fixture repositories stay isolated. The scripts start `bun` by its name, so the Bun that runs the tests comes first. @type {NodeJS.ProcessEnv} */
+export const cleanEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  PATH: [dirname(process.execPath), process.env.PATH].join(delimiter),
+};
 
 class ExitSignal extends Error {}
 
@@ -96,6 +98,8 @@ export async function runNode(args, options = {}) {
     }
     await new Promise((resolve) => setImmediate(resolve));
   } finally {
+    // A script that exited stays in the cache as failed, and a later import of it would do nothing.
+    delete require.cache[script];
     process.chdir(saved.cwd);
     for (const name of Object.keys(process.env)) {
       delete process.env[name];
@@ -113,9 +117,7 @@ export async function runNode(args, options = {}) {
 /** @template T @param {import("node:http").RequestListener} handler @param {(baseUrl: string) => Promise<T>} use @returns {Promise<T>} */
 export async function withServer(handler, use) {
   const server = createServer(handler);
-  await new Promise((resolve) =>
-    server.listen(0, "127.0.0.1", () => resolve(undefined)),
-  );
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
   const address = server.address();
   if (address === null || typeof address === "string") {
     throw new Error("test server is not listening on a TCP port");

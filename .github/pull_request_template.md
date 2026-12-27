@@ -16,4 +16,4 @@
 ## Release
 
 - [ ] `Cargo.toml` and `package.json` versions match
-- [ ] This PR bumps both `Cargo.toml` and `package.json` to an unpublished `dart-decimate` version, unless native Hard Eng verification proves a canonical scaffold-only update
+- [ ] This PR bumps both `Cargo.toml` and `package.json` to an unpublished `dart-decimate` version, unless it changes nothing that a release publishes (`scripts/release-needed.mjs`)

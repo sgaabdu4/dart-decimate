@@ -32,10 +32,9 @@
     "test:performance": "cargo build --release --locked --bin dart-decimate && bun test tests/performance/*.test.mjs --reporter=junit --reporter-outfile=coverage/performance.xml",
     "typecheck": "bun scripts/typecheck-js.mjs",
     "version:check": "node scripts/check-version-sync.mjs",
-    "lint": "bun run version:check && bun run migration:check && bun run lint:js && bun run format:check",
-    "lint:js": "biome lint .",
-    "format": "biome format --write . && cargo fmt",
-    "format:check": "biome format . && cargo fmt --check",
+    "lint": "bun run version:check && bun run migration:check && bun run format:check",
+    "format": "cargo fmt",
+    "format:check": "cargo fmt --check",
     "version:bump:check": "node scripts/check-pr-version-bump.mjs",
     "release:check": "node scripts/check-release-version.mjs",
     "migration:check": "node scripts/check-dart-decimate-migration.mjs",
@@ -50,12 +49,11 @@
   "engines": {
     "node": ">=22.12.0"
   },
-  "packageManager": "bun@1.4.3",
+  "packageManager": "bun@1.5.0",
   "publishConfig": {
     "access": "public"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.12",
     "@types/node": "26.6.12"
   }
 }

@@ -34,41 +34,27 @@ writeFileSync("mcp.json", '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"
 writeFileSync("cli.txt", "Usage: dart-decimate\\n");
 `;
   const fakeNpxScript = join(binDir, "fake-npx.cjs");
-  const fakeNpx = join(
-    binDir,
-    process.platform === "win32" ? "npx.cmd" : "npx",
-  );
+  const fakeNpx = join(binDir, process.platform === "win32" ? "npx.cmd" : "npx");
   writeFileSync(fakeNpxScript, fakeNpxSource);
   if (process.platform === "win32") {
-    writeFileSync(
-      fakeNpx,
-      `@echo off\r\n"${process.execPath}" "%~dp0fake-npx.cjs" %*\r\n`,
-    );
+    writeFileSync(fakeNpx, `@echo off\r\n"${process.execPath}" "%~dp0fake-npx.cjs" %*\r\n`);
   } else {
     writeFileSync(fakeNpx, `#!/usr/bin/env node\n${fakeNpxSource}`);
     chmodSync(fakeNpx, 0o755);
   }
 
   try {
-    const pathKey =
-      Object.keys(process.env).find((key) => key.toLowerCase() === "path") ??
-      "PATH";
-    const result = spawnSync(
-      process.execPath,
-      ["tests/npm/test-npx-local.js"],
-      {
-        cwd: process.cwd(),
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          [pathKey]: [binDir, process.env[pathKey]]
-            .filter(Boolean)
-            .join(delimiter),
-          DART_DECIMATE_CACHE_RECORD: recordPath,
-          npm_config_cache: inheritedCache,
-        },
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    const result = spawnSync(process.execPath, ["tests/npm/test-npx-local.js"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        [pathKey]: [binDir, process.env[pathKey]].filter(Boolean).join(delimiter),
+        DART_DECIMATE_CACHE_RECORD: recordPath,
+        npm_config_cache: inheritedCache,
       },
-    );
+    });
 
     assert.equal(result.status, 0, result.stderr);
     const calls = readFileSync(recordPath, "utf8")
@@ -100,10 +86,7 @@ writeFileSync("cli.txt", "Usage: dart-decimate\\n");
       params: { protocolVersion: "2025-11-25" },
     });
     assert.equal(skipDownload, "1");
-    assert.equal(
-      cwd,
-      join(realpathSync(tmpdir()), basename(dirname(usedCache))),
-    );
+    assert.equal(cwd, join(realpathSync(tmpdir()), basename(dirname(usedCache))));
     assert.notEqual(usedCache, inheritedCache);
     assert.equal(basename(usedCache), "npm-cache");
     assert.match(basename(dirname(usedCache)), /^dart-decimate-npx-/);

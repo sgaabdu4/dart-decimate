@@ -14,17 +14,7 @@ const skippedDirs = new Set([
   ".codebase-memory",
   "coverage",
 ]);
-const extensions = new Set([
-  ".rs",
-  ".js",
-  ".mjs",
-  ".json",
-  ".toml",
-  ".md",
-  ".yml",
-  ".yaml",
-  ".sh",
-]);
+const extensions = new Set([".rs", ".js", ".mjs", ".json", ".toml", ".md", ".yml", ".yaml", ".sh"]);
 const explicitFiles = new Set([".gitignore", "CODEOWNERS"]);
 const skippedFiles = new Set(["scripts/check-dart-decimate-migration.mjs"]);
 
@@ -33,10 +23,7 @@ const checks = [
   ["old scoped npm package", /@sgaabdu4\/decimate/],
   ["old GitHub repo", /sgaabdu4\/decimate/],
   ["old banner filename", /(?<!dart-)decimate-banner\.png/],
-  [
-    "double migrated package name",
-    /dart-dart-decimate|dart_dart_decimate|DART_DART_DECIMATE/,
-  ],
+  ["double migrated package name", /dart-dart-decimate|dart_dart_decimate|DART_DART_DECIMATE/],
   ["old MCP binary", /(?<!dart-)decimate-mcp/],
   ["old suppression directive", /(?<!dart-)decimate-ignore/],
   ["old rule id prefix", /(?<!dart-)decimate\//],
@@ -137,8 +124,7 @@ function isScannableName(relative) {
 function isLifecycleArtifact(relative) {
   const segments = relative.split(path.sep);
   return (
-    segments[0] === "features" &&
-    (segments.at(-1) === "PLAN.md" || segments.includes("receipts"))
+    segments[0] === "features" && (segments.at(-1) === "PLAN.md" || segments.includes("receipts"))
   );
 }
 

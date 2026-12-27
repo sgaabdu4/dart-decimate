@@ -2,12 +2,8 @@
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import {
-  commandOutput,
-  gitEnv,
-  property,
-  releasedFromHead,
-} from "./released-head.mjs";
+import { releaseNeeded } from "./release-needed.mjs";
+import { commandOutput, gitEnv, property, releasedFromHead } from "./released-head.mjs";
 
 const cargoVersionPattern = /^version\s*=\s*"([^"]+)"/m;
 const semverPattern =
@@ -130,10 +126,7 @@ function comparePrereleaseIdentifier(left, right) {
   if (left === right) {
     return 0;
   }
-  const kindComparison = compareNumber(
-    identifierKind(left),
-    identifierKind(right),
-  );
+  const kindComparison = compareNumber(identifierKind(left), identifierKind(right));
   if (kindComparison !== 0) {
     return kindComparison;
   }
@@ -181,39 +174,31 @@ function requireBumped(label, current, base, failures) {
 const baseRef =
   process.argv[2] ??
   process.env.BASE_SHA ??
-  (process.env.GITHUB_BASE_REF
-    ? `origin/${process.env.GITHUB_BASE_REF}`
-    : "origin/main");
+  (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : "origin/main");
 if (!baseRef) {
   exitWithError("usage: check-pr-version-bump.mjs <base-ref>");
 }
 
-const currentCargoVersion = readCargoVersion(
-  fs.readFileSync("Cargo.toml", "utf8"),
-  "Cargo.toml",
-);
+const currentCargoVersion = readCargoVersion(fs.readFileSync("Cargo.toml", "utf8"), "Cargo.toml");
 const currentPackageVersion = readPackageVersion(
   fs.readFileSync("package.json", "utf8"),
   "package.json",
 );
-if (
-  currentCargoVersion === currentPackageVersion &&
-  releasedFromHead(currentCargoVersion)
-) {
-  console.log(
-    `version bump ok: v${currentCargoVersion} was released from HEAD`,
-  );
+if (currentCargoVersion === currentPackageVersion && releasedFromHead(currentCargoVersion)) {
+  console.log(`version bump ok: v${currentCargoVersion} was released from HEAD`);
   process.exit(0);
 }
 
-const baseCargoVersion = readCargoVersion(
-  readBaseFile(baseRef, "Cargo.toml"),
-  "base Cargo.toml",
-);
+const baseCargoVersion = readCargoVersion(readBaseFile(baseRef, "Cargo.toml"), "base Cargo.toml");
 const basePackageVersion = readPackageVersion(
   readBaseFile(baseRef, "package.json"),
   "base package.json",
 );
+
+if (currentCargoVersion === currentPackageVersion && !releaseNeeded(baseRef)) {
+  console.log(`version bump ok: nothing to release against ${baseRef}`);
+  process.exit(0);
+}
 
 /** @type {string[]} */
 const failures = [];
@@ -223,12 +208,7 @@ if (currentCargoVersion !== currentPackageVersion) {
   );
 }
 requireBumped("Cargo.toml", currentCargoVersion, baseCargoVersion, failures);
-requireBumped(
-  "package.json",
-  currentPackageVersion,
-  basePackageVersion,
-  failures,
-);
+requireBumped("package.json", currentPackageVersion, basePackageVersion, failures);
 
 if (failures.length > 0) {
   for (const failure of failures) {

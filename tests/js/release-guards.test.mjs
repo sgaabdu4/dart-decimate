@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test, { after } from "node:test";
@@ -59,10 +59,7 @@ test("version sync rejects manifests that disagree", async () => {
   const result = await checkSync(project({ cargo: "1.2.3", npm: "1.2.4" }));
 
   assert.equal(result.status, 1);
-  assert.match(
-    result.stderr,
-    /version mismatch: Cargo.toml=1.2.3 package.json=1.2.4/,
-  );
+  assert.match(result.stderr, /version mismatch: Cargo.toml=1.2.3 package.json=1.2.4/);
 });
 
 test("version sync rejects a stale Cargo.lock", async () => {
@@ -71,10 +68,7 @@ test("version sync rejects a stale Cargo.lock", async () => {
   const result = await checkSync(root);
 
   assert.equal(result.status, 1);
-  assert.match(
-    result.stderr,
-    /version mismatch: Cargo.lock=1.2.2 expected=1.2.3/,
-  );
+  assert.match(result.stderr, /version mismatch: Cargo.lock=1.2.2 expected=1.2.3/);
 });
 
 test("version sync rejects a release tag for another version", async () => {
@@ -86,10 +80,7 @@ test("version sync rejects a release tag for another version", async () => {
   });
 
   assert.equal(result.status, 1);
-  assert.match(
-    result.stderr,
-    /tag v1.2.4 does not match package version 1.2.3/,
-  );
+  assert.match(result.stderr, /tag v1.2.4 does not match package version 1.2.3/);
 });
 
 /** @param {string} root @param {string[]} args */
@@ -102,6 +93,12 @@ function git(root, args) {
   assert.equal(result.status, 0, result.stderr);
 }
 
+/** A published file, so that a release is due. @param {string} root @param {string} source */
+function writeProgram(root, source) {
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(join(root, "src/lib.rs"), source);
+}
+
 /** @param {string} base @param {string} next @param {string} [nextNpm] */
 async function bump(base, next, nextNpm = next) {
   const root = mkdtempSync(join(tmpdir(), "dart-decimate-version-bump-"));
@@ -111,6 +108,7 @@ async function bump(base, next, nextNpm = next) {
   git(root, ["add", "."]);
   git(root, ["commit", "-q", "-m", "base"]);
   writeVersions(root, next, nextNpm);
+  writeProgram(root, "fn main() {}\n");
   return runNode([versionBump], {
     cwd: root,
     env: { ...cleanEnv, BASE_SHA: "HEAD" },
@@ -156,10 +154,7 @@ test("version bump rejects manifests that disagree", async () => {
   const result = await bump("1.0.0", "1.0.1", "1.0.2");
 
   assert.equal(result.status, 1);
-  assert.match(
-    result.stderr,
-    /version mismatch: Cargo.toml=1.0.1 package.json=1.0.2/,
-  );
+  assert.match(result.stderr, /version mismatch: Cargo.toml=1.0.1 package.json=1.0.2/);
 });
 
 test("version bump rejects an invalid version", async () => {
@@ -175,7 +170,7 @@ function releasedCheckout(version, { tagged = "head", dirty = false } = {}) {
   after(() => rmSync(root, { recursive: true, force: true }));
   git(root, ["init", "-q"]);
   writeVersions(root, version, version);
-  writeFileSync(join(root, "lib.rs"), "fn main() {}\n");
+  writeProgram(root, "fn main() {}\n");
   git(root, ["add", "."]);
   git(root, ["commit", "-q", "-m", "release"]);
   git(root, ["tag", "-a", `v${version}`, "-m", `v${version}`]);
@@ -183,7 +178,7 @@ function releasedCheckout(version, { tagged = "head", dirty = false } = {}) {
     git(root, ["commit", "-q", "--allow-empty", "-m", "after release"]);
   }
   if (dirty) {
-    writeFileSync(join(root, "lib.rs"), "fn main() { todo!() }\n");
+    writeProgram(root, "fn main() { todo!() }\n");
   }
   return root;
 }
@@ -200,20 +195,14 @@ test("version bump accepts the clean commit its release tag points at", async ()
   const result = await bumpAt(releasedCheckout("0.0.50"));
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(
-    result.stdout,
-    /version bump ok: v0.0.50 was released from HEAD/,
-  );
+  assert.match(result.stdout, /version bump ok: v0.0.50 was released from HEAD/);
 });
 
 test("version bump rejects tracked changes on a released commit", async () => {
   const result = await bumpAt(releasedCheckout("0.0.50", { dirty: true }));
 
   assert.equal(result.status, 1);
-  assert.match(
-    result.stderr,
-    /Cargo.toml version must be bumped: 0.0.50 -> 0.0.50/,
-  );
+  assert.match(result.stderr, /Cargo.toml version must be bumped: 0.0.50 -> 0.0.50/);
 });
 
 test("version bump reports a base it cannot read", async () => {
@@ -229,10 +218,7 @@ test("version bump reports a base it cannot read", async () => {
 });
 
 /** @param {import("node:http").RequestListener} registry @param {string} [cwd] */
-function checkRelease(
-  registry,
-  cwd = project({ cargo: packageVersion, npm: packageVersion }),
-) {
+function checkRelease(registry, cwd = project({ cargo: packageVersion, npm: packageVersion })) {
   const cache = mkdtempSync(join(tmpdir(), "dart-decimate-bun-cache-"));
   after(() => rmSync(cache, { recursive: true, force: true }));
   return withServer(registry, (baseUrl) =>
@@ -289,23 +275,14 @@ test("release check rejects a version already on the registry", async () => {
   const result = await checkRelease(published(packageVersion));
 
   assert.equal(result.status, 1);
-  assert.match(
-    result.stderr,
-    new RegExp(`dart-decimate@${packageVersion} is already published`),
-  );
+  assert.match(result.stderr, new RegExp(`dart-decimate@${packageVersion} is already published`));
 });
 
 test("release check accepts a published version released from a clean HEAD", async () => {
-  const result = await checkRelease(
-    published("0.0.50"),
-    releasedCheckout("0.0.50"),
-  );
+  const result = await checkRelease(published("0.0.50"), releasedCheckout("0.0.50"));
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(
-    result.stdout,
-    /release version ok: dart-decimate@0.0.50 was released from HEAD/,
-  );
+  assert.match(result.stdout, /release version ok: dart-decimate@0.0.50 was released from HEAD/);
 });
 
 test("release check rejects a published version tagged on another commit", async () => {

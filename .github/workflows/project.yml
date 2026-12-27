@@ -1,0 +1,95 @@
+name: project
+
+# The checks of this project that Hard Eng in ci.yml does not run.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read # Read the source; this workflow publishes nothing.
+
+env:
+  RUST_TOOLCHAIN: stable
+
+concurrency:
+  # One group for each pull request, and for each other run: a group also cancels a waiting run.
+  group: project-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  project:
+    name: Rust and npm checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: project-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: project-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+
+      - name: Install the locked packages without lifecycle scripts
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Check Rust format
+        run: cargo fmt --check
+
+      - name: Check Rust lints
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust tests
+        run: cargo test --all-targets
+
+      - name: Check version sync and the previous names
+        run: |
+          node scripts/check-version-sync.mjs
+          node scripts/check-dart-decimate-migration.mjs
+
+      - name: Check the version of a pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          node scripts/check-pr-version-bump.mjs
+          node scripts/check-release-version.mjs
+
+      - name: Check the package contents
+        run: bun pm pack --dry-run
+
+      - name: Run performance tests
+        run: bun run test:performance
+
+      - name: Test the npm install and npx paths
+        run: |
+          node tests/npm/test-postinstall-prebuilt.js
+          node tests/npm/test-npx-prebuilt.js
+          node tests/npm/test-npx-local.js
+
+      - name: Check JavaScript syntax
+        run: bun run typecheck
+
+      - name: Check shell scripts
+        run: shellcheck -- .githooks/pre-commit .githooks/pre-push .github/scripts/wait_for_checks.sh

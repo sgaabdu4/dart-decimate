@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 
 const gitEnvironmentVariables = [
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -63,17 +64,56 @@ function git(args) {
   }).trim();
 }
 
+// What the registry and the release archives are built from. README.md is in the npm package and left out on purpose:
+// a change of only its text reaches npm with the next release.
+const publishedPaths = ["Cargo.toml", "Cargo.lock", "src", "npm", "assets", "LICENSE"];
+// package.json fields that only work on this repository. The install scripts are compared apart.
+const repositoryFields = ["scripts", "devDependencies", "packageManager"];
+// The scripts that run on the machine of a person who installs the package.
+const installScripts = ["preinstall", "install", "postinstall"];
+
+/** @param {string} base */
+export function knownCommit(base) {
+  try {
+    git(["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** @param {string} base */
+export function publishedPathsChanged(base) {
+  return (
+    git(["diff", "--name-only", "--no-renames", base, "--", ...publishedPaths]) !== "" ||
+    git(["ls-files", "--others", "--exclude-standard", "--", ...publishedPaths]) !== ""
+  );
+}
+
+/** package.json as an installer sees it: without the package manager of this repository, its development dependencies and its own scripts. @param {string} contents */
+function installedManifest(contents) {
+  const pkg = JSON.parse(contents);
+  const scripts = property(pkg, "scripts");
+  return JSON.stringify([
+    Object.entries(pkg).filter(([key]) => !repositoryFields.includes(key)),
+    installScripts.map((name) => property(scripts, name)),
+  ]);
+}
+
+/** @param {string} base */
+export function installedManifestChanged(base) {
+  return (
+    installedManifest(git(["show", `${base}:package.json`])) !==
+    installedManifest(fs.readFileSync("package.json", "utf8"))
+  );
+}
+
 /** Mirrors release.yml, which accepts an existing version when its tag points at HEAD. @param {string} version */
 export function releasedFromHead(version) {
   try {
     return (
-      git([
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        `refs/tags/v${version}^{commit}`,
-      ]) === git(["rev-parse", "HEAD"]) &&
-      git(["status", "--porcelain", "--untracked-files=no"]) === ""
+      git(["rev-parse", "--verify", "--quiet", `refs/tags/v${version}^{commit}`]) ===
+        git(["rev-parse", "HEAD"]) && git(["status", "--porcelain", "--untracked-files=no"]) === ""
     );
   } catch {
     return false;

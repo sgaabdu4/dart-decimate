@@ -31,25 +31,17 @@ async function main(tempRoot) {
     path.join(tempRoot, "package.json"),
     JSON.stringify({ name: "dart-decimate", version: packageVersion }, null, 2),
   );
-  const assetPath = buildAsset(
-    tempRoot,
-    releaseAssetName(),
-    () => "#!/usr/bin/env sh\nexit 0\n",
-  );
+  const assetPath = buildAsset(tempRoot, releaseAssetName(), () => "#!/usr/bin/env sh\nexit 0\n");
 
   await withAssetServer(assetPath, packageVersion, async (baseUrl) => {
-    const result = await spawnResult(
-      "node",
-      [path.join(scriptDir, "postinstall.js")],
-      {
-        cwd: tempRoot,
-        env: {
-          ...process.env,
-          CARGO: path.join(tempRoot, "missing-cargo"),
-          DART_DECIMATE_RELEASE_BASE_URL: baseUrl,
-        },
+    const result = await spawnResult("node", [path.join(scriptDir, "postinstall.js")], {
+      cwd: tempRoot,
+      env: {
+        ...process.env,
+        CARGO: path.join(tempRoot, "missing-cargo"),
+        DART_DECIMATE_RELEASE_BASE_URL: baseUrl,
       },
-    );
+    });
     relayOutput(result);
     assertSucceeded(result, "postinstall");
   });
@@ -59,12 +51,7 @@ async function main(tempRoot) {
 /** @param {string} tempRoot */
 function assertBinariesInstalled(tempRoot) {
   for (const binary of BINARIES) {
-    const installed = path.join(
-      tempRoot,
-      "npm",
-      "bin-cache",
-      executableName(binary),
-    );
+    const installed = path.join(tempRoot, "npm", "bin-cache", executableName(binary));
     if (!fs.existsSync(installed)) {
       throw new Error(`missing installed prebuilt binary ${binary}`);
     }

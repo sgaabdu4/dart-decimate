@@ -7,15 +7,11 @@ import { test } from "node:test";
 import { cleanEnv, runNode } from "./child-process.mjs";
 
 test("npm wrapper exposes the Dart Decimate CLI", () => {
-  const result = spawnSync(
-    process.execPath,
-    ["npm/bin/dart-decimate.js", "--help"],
-    {
-      cwd: process.cwd(),
-      encoding: "utf8",
-      env: { ...process.env, DART_DECIMATE_SKIP_BUILD: "1" },
-    },
-  );
+  const result = spawnSync(process.execPath, ["npm/bin/dart-decimate.js", "--help"], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env: { ...process.env, DART_DECIMATE_SKIP_BUILD: "1" },
+  });
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Usage: dart-decimate/);
@@ -45,12 +41,9 @@ test("npm MCP wrapper answers an initialize request", () => {
 });
 
 test("npm CLI wrapper exits 0 when the binary prints help", async () => {
-  const result = await runNode(
-    [resolve("npm/bin/dart-decimate.js"), "--help"],
-    {
-      env: { ...cleanEnv, DART_DECIMATE_SKIP_BUILD: "1" },
-    },
-  );
+  const result = await runNode([resolve("npm/bin/dart-decimate.js"), "--help"], {
+    env: { ...cleanEnv, DART_DECIMATE_SKIP_BUILD: "1" },
+  });
 
   assert.equal(result.status, 0, result.stderr);
 });

@@ -40,11 +40,7 @@ test("migration check skips generated coverage reports", async () => {
 
 test("migration check still rejects old names in product source", async () => {
   const fixture = mkdtempSync(join(tmpdir(), "dart-decimate-migration-"));
-  write(
-    fixture,
-    "README.md",
-    `Run the completed local ${"Deci" + "mate"} binary.\n`,
-  );
+  write(fixture, "README.md", `Run the completed local ${"Deci" + "mate"} binary.\n`);
 
   const result = await run(fixture);
 

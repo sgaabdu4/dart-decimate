@@ -17,9 +17,7 @@ const {
 
 const fixture = path.join(root, "tests", "fixtures", "install-parity");
 const packageVersion = readVersion(path.join(root, "package.json"));
-const tempRoot = fs.mkdtempSync(
-  path.join(tmpdir(), "dart-decimate-release-parity-"),
-);
+const tempRoot = fs.mkdtempSync(path.join(tmpdir(), "dart-decimate-release-parity-"));
 
 main().catch((error) => {
   console.error(error.message);
@@ -62,8 +60,7 @@ async function main() {
 
 function releaseAssetPath() {
   const assetDir = path.resolve(
-    process.env.DART_DECIMATE_RELEASE_ASSET_DIR ||
-      path.join(root, "dist-assets"),
+    process.env.DART_DECIMATE_RELEASE_ASSET_DIR || path.join(root, "dist-assets"),
   );
   const assetPath = path.join(assetDir, releaseAssetName());
   if (!fs.statSync(assetPath, { throwIfNoEntry: false })?.isFile()) {
@@ -90,9 +87,7 @@ function cargoSourceArgs(cargoRoot) {
     ["--tag", process.env.DART_DECIMATE_CARGO_TAG],
     ["--rev", process.env.DART_DECIMATE_CARGO_REV],
   ];
-  const references = candidates.flatMap(([flag, value]) =>
-    value ? [[flag, value]] : [],
-  );
+  const references = candidates.flatMap(([flag, value]) => (value ? [[flag, value]] : []));
   const args = ["install", "--locked", "--force", "--root", cargoRoot];
   if (!gitUrl && references.length === 0) {
     return [...args, "--path", root];
@@ -128,19 +123,15 @@ function packNpmPackage() {
 
 /** @param {string} tarball @param {string} projectDir @param {string} baseUrl */
 async function installNpmTarball(tarball, projectDir, baseUrl) {
-  const result = await spawnResult(
-    "npm",
-    ["install", "--no-audit", "--no-fund", tarball],
-    {
-      cwd: projectDir,
-      env: {
-        ...process.env,
-        CARGO: path.join(tempRoot, "missing-cargo"),
-        DART_DECIMATE_RELEASE_BASE_URL: baseUrl,
-        npm_config_cache: path.join(tempRoot, "npm-cache"),
-      },
+  const result = await spawnResult("npm", ["install", "--no-audit", "--no-fund", tarball], {
+    cwd: projectDir,
+    env: {
+      ...process.env,
+      CARGO: path.join(tempRoot, "missing-cargo"),
+      DART_DECIMATE_RELEASE_BASE_URL: baseUrl,
+      npm_config_cache: path.join(tempRoot, "npm-cache"),
     },
-  );
+  });
   assertSucceeded(result, "npm install");
 }
 
@@ -150,9 +141,7 @@ function assertInstalledPackageVersion(projectDir) {
     path.join(projectDir, "node_modules", "dart-decimate", "package.json"),
   );
   if (installedVersion !== packageVersion) {
-    throw new Error(
-      `npm installed dart-decimate ${installedVersion}; expected ${packageVersion}`,
-    );
+    throw new Error(`npm installed dart-decimate ${installedVersion}; expected ${packageVersion}`);
   }
 }
 
@@ -161,9 +150,7 @@ function assertVersion(binary, label) {
   const result = run(binary, ["--version"], fixture, `${label} --version`);
   const expected = `dart-decimate ${packageVersion}`;
   if (result.stdout.trim() !== expected) {
-    throw new Error(
-      `${label} reported ${result.stdout.trim()}; expected ${expected}`,
-    );
+    throw new Error(`${label} reported ${result.stdout.trim()}; expected ${expected}`);
   }
 }
 
@@ -181,9 +168,7 @@ function runReport(binary, label) {
 function assertIdenticalPassingReports(cargoBinary, npmBinary) {
   const cargoReport = runReport(cargoBinary, "Cargo");
   if (cargoReport !== runReport(npmBinary, "npm")) {
-    throw new Error(
-      "Cargo and npm installations emitted different JSON reports",
-    );
+    throw new Error("Cargo and npm installations emitted different JSON reports");
   }
   if (!isPassingReport(JSON.parse(cargoReport))) {
     throw new Error(`unexpected parity report: ${cargoReport}`);

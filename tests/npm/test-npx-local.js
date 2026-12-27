@@ -52,9 +52,7 @@ if (result.stderr) {
 }
 if (result.error) {
   process.stderr.write(`failed to execute npx: ${result.error.message}\n`);
-  process.exit(
-    "code" in result.error && result.error.code === "ENOENT" ? 127 : 1,
-  );
+  process.exit("code" in result.error && result.error.code === "ENOENT" ? 127 : 1);
 }
 if (result.status !== 0) {
   process.exit(result.status || 1);
@@ -70,16 +68,12 @@ if (!negotiatedProtocol(JSON.parse(mcpOutput.trim()))) {
 process.stdout.write(mcpOutput);
 const cliOutput = readFileSync(join(tempDir, "cli.txt"), "utf8");
 if (!cliOutput.includes("Usage: dart-decimate")) {
-  process.stderr.write(
-    "dart-decimate --help did not print the expected usage\n",
-  );
+  process.stderr.write("dart-decimate --help did not print the expected usage\n");
   process.exit(1);
 }
 process.stdout.write(cliOutput);
 
 /** @param {unknown} response */
 function negotiatedProtocol(response) {
-  return (
-    property(property(response, "result"), "protocolVersion") === "2025-11-25"
-  );
+  return property(property(response, "result"), "protocolVersion") === "2025-11-25";
 }

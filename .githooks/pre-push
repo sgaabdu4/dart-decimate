@@ -1,6 +1,2 @@
-#!/usr/bin/env python3
-import subprocess
-import sys
-
-root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
-sys.exit(subprocess.call([sys.executable, root + "/.hooks/hard-eng.py", "pre-push"]))
+#!/bin/sh
+hard_eng=.he/hard-eng; [ -x "$hard_eng" ] || hard_eng=hard-eng; if [ -f .hooks/hard-eng.py ] && [ ! -e .he/hard-eng.lock ]; then hard_eng=python3; fi; command -v "$hard_eng" >/dev/null || { echo "pre-push: hard-eng is not on PATH, so nothing is pushed. Install it or put it on PATH, then push again." >&2; exit 1; }; if hard_eng_refs=$(mktemp) && cat >"$hard_eng_refs" && if [ "$hard_eng" = python3 ]; then python3 .hooks/hard-eng.py pre-push; else "$hard_eng" push "$@"; fi <"$hard_eng_refs" && exec <"$hard_eng_refs" && rm -f "$hard_eng_refs"; then :; else rm -f "$hard_eng_refs"; exit 1; fi # hard-eng pre-push

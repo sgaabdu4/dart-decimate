@@ -44,28 +44,41 @@ This repository already runs:
 - npm package checks
 - version sync between `Cargo.toml` and `package.json`
 - a PR version-bump gate requiring both package files to increase to an
-  unpublished version, except native-verified canonical scaffold-only updates
+  unpublished version, except when there is nothing to release
 - release guards that reject reused npm versions or tags on different commits
 - migration checks that block previous package, command, schema, and MCP names
-- Fallow dead-code, duplicate and health scan of the whole project
+- dead-code and duplicate checks by Hard Eng
 - Dependabot and weekly dependency/security audits
 
-Hard Eng owns the full local gate in `hard-eng.gates.json`. The checked-in
-pre-push hook and the `Rust and npm checks` CI job both run
-`python3 .hooks/hard-eng.py check`. Registry package names and npm/npx consumer
-compatibility tests remain supported; repository tooling uses Bun.
+Two workflows check each pull request and each push to `main`:
 
-Documentation-only PRs still run version synchronization, version-bump, and
-unpublished-version assertions before the secret scan. A canonical, committed
-Hard Eng update can retain the package version only when the existing native
-verifier proves the installed source and preserved instructions. Release keeps
-the required check and skips artifact jobs only for that explicit result;
-missing, mixed, or failed proof never grants a publication exemption.
+- `ci.yml` is written by Hard Eng. Its `check` job runs format, lint, type,
+  secret, package and workflow checks on the change, and its `verify` job runs
+  the tests that the change reaches. Do not edit it; `hard-eng.json` holds the
+  settings.
+- `project.yml` runs the `Rust and npm checks` job: Rust format, clippy and
+  tests, the version, migration and release guards, the package contents, the
+  performance tests, the npm and npx install paths, and shellcheck. Registry
+  package names and npm/npx consumer compatibility tests remain supported;
+  repository tooling uses Bun.
 
-Run the complete verification stack locally:
+There is nothing to release when the published files are the same as in the base:
+`Cargo.toml`, `Cargo.lock`, `src`, `npm`, `assets`, `LICENSE`, and
+`package.json` apart from `packageManager`, its development dependencies and the
+scripts that an installer does not run. `scripts/release-needed.mjs <base>` answers `true` or
+`false`, and `true` for an unknown base. The release workflow asks it against the
+tag of the current version after both workflows passed for the pushed commit. It
+releases without asking when that version is not on npm or the tag is on the
+pushed commit.
+
+Run the checks locally:
 
 ```bash
-python3 .hooks/hard-eng.py check
+.he/hard-eng check --base origin/main
+.he/hard-eng verify --base origin/main
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
 ```
 
 Generate CI templates:
