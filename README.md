@@ -17,23 +17,13 @@ looks at your repo as a graph:
 - The report tells you what is unused, risky, duplicated, tangled, or hard to
   maintain.
 
-It is not a formatter. It is not a replacement for `dart analyze`. It is not a
-Flutter style guide. It does not enforce opinions like "all providers must use
-Riverpod code generation."
+It is not a formatter, a replacement for `dart analyze`, or a Flutter style
+guide, and it does not enforce opinions like "all providers must use Riverpod
+code generation."
 
 The parser accepts Dart 3.13 primary and concise constructors, dot shorthand,
 and null-aware collection elements. Flutter UI detection includes the
 standalone `material_ui` and `cupertino_ui` packages.
-
-It answers practical questions:
-
-- What code can probably be deleted?
-- What files depend on each other in a circle?
-- What functions are too complex?
-- What code was copied around?
-- What dependency is unused or missing from `pubspec.yaml`?
-- What changed code is risky before a PR lands?
-- What should an AI coding agent inspect before making a fix?
 
 ## Start Here
 
@@ -43,17 +33,28 @@ Inside any Dart or Flutter project, run this:
 pnpm dlx dart-decimate@latest
 ```
 
-That checks the current project and prints a readable report covering dead
-code, circular dependencies, duplicated code, complex functions, dependency
-hygiene, architecture drift, Flutter graph issues, security candidates, and
-PR-risk signals. The duplication threshold defaults to zero, so any detected
-duplicate group fails the check.
+That checks the current project and prints a readable report. The duplication
+threshold defaults to zero, so any detected duplicate group fails the check.
 
 To open the same report in your browser:
 
 ```bash
 pnpm dlx dart-decimate@latest html
 ```
+
+The `html` shortcut opens the report by default. To print it instead:
+
+```bash
+pnpm dlx dart-decimate@latest html --stdout > dart-decimate-report.html
+```
+
+On report commands, use `--format html` to print static HTML or `--open` to
+write a private temporary file and open it in the default browser. The report
+groups issues by type in numbered, collapsible sections. Search narrows visible
+findings, and type filters open the selected group.
+
+Human terminal reports strip control characters from user-derived paths and
+messages; HTML reports escape user-derived content.
 
 To review only files changed from another branch or ref:
 
@@ -81,6 +82,7 @@ Exit codes:
 - `1`: an error, any duplicated code at the default zero threshold, or any
   finding when `--strict` is enabled
 - `2`: command, config, or runtime error
+- `3`: `config --path` found no config file
 - `8`: security gate found new review-required candidates
 
 ## Install
@@ -114,15 +116,15 @@ Then run:
 pnpm run dart-decimate
 ```
 
-If you prefer Cargo, install the matching tagged source:
+If you prefer Cargo, install the matching tagged source, not the moving default
+branch:
 
 ```bash
 cargo install --git https://github.com/sgaabdu4/dart-decimate.git --tag v0.0.84 --locked
 ```
 
 The npm release `X.Y.Z` and Cargo tag `vX.Y.Z` are verified against each other
-before publication. Do not use an untagged `cargo install --git` command for a
-reproducible gate because it follows the repository's moving default branch.
+before publication.
 
 Confirm a Cargo build's version with:
 
@@ -130,50 +132,6 @@ Confirm a Cargo build's version with:
 dart-decimate --version
 # dart-decimate 0.0.84
 ```
-
-## pnpm dlx
-
-The npm package name is `dart-decimate`. These commands do not require a global
-install.
-
-Check everything:
-
-```bash
-pnpm dlx dart-decimate@latest
-```
-
-Machine-readable JSON:
-
-```bash
-pnpm dlx dart-decimate@latest json
-```
-
-Open the HTML report in your browser:
-
-```bash
-pnpm dlx dart-decimate@latest html
-```
-
-The `html` shortcut opens the report by default. On report commands, use
-`--format html` to print static HTML or `--open` to write a private temporary
-file and open it in the default browser.
-
-Generated finding reports group issues by type in numbered, collapsible
-sections. Search narrows visible findings, and type filters open the selected
-group.
-
-Human terminal reports strip control characters from user-derived paths and
-messages; HTML reports escape user-derived content.
-
-Print the HTML report instead:
-
-```bash
-pnpm dlx dart-decimate@latest html --stdout > dart-decimate-report.html
-```
-
-Changed files only: `pnpm dlx dart-decimate@latest html --compare origin/main`.
-`--compare REF` aliases `--changed-since REF` and suggests similar branches when
-the ref is not found.
 
 ## What Dart Decimate Looks For
 
@@ -348,9 +306,9 @@ nested packages with the same package name are resolved by owner. Non-Dart
 tooling references in Flutter config files, including launcher and splash
 config, workflow files, Makefiles, and `tool/` scripts can count as dependency
 usage. Shell scripts anywhere in a package count a dependency they invoke with
-`dart run <pkg>`, `dart pub run <pkg>`, or `flutter pub run <pkg>`. Envied annotations count `envied_generator`/`build_runner`, FlutterGen
-configuration counts `flutter_gen_runner`, and Dart tests count the `test`
-runner. Known generator-internal imports from generated Dart, such as
+`dart run <pkg>`, `dart pub run <pkg>`, or `flutter pub run <pkg>`. Envied
+annotations count `envied_generator`/`build_runner`, FlutterGen configuration
+counts `flutter_gen_runner`, and Dart tests count the `test` runner. Known generator-internal imports from generated Dart, such as
 `package:slang/generated.dart`, are not reported as unlisted dependencies.
 
 Useful commands:
@@ -429,9 +387,7 @@ and retains unresolved runtime queries for review.
 a uniquely resolved Dart library owner apply to its parts; ambiguous process
 provenance, process tear-offs, orphaned or multiply owned part-file calls, and
 indirect Random factory flows are reported as redacted `security_blind_spots`
-instead of being called clean. The embedded matcher
-catalogue owns rule IDs, callee shapes, import provenance, CWE/effect metadata,
-and evidence templates.
+instead of being called clean.
 
 Useful commands:
 
@@ -558,9 +514,8 @@ Example shape:
 }
 ```
 
-The `dart-decimate.report.v1` field layout is unchanged. Its existing `tool`
-string includes the producing version so saved reports identify the exact
-build, for example `dart-decimate 0.0.84`.
+The `tool` string includes the producing version, so saved reports identify the
+exact build.
 
 When grouped security findings hide additional occurrences, `next_steps` can
 include `review-security-surface`, which reruns
@@ -626,22 +581,18 @@ ask what is safest to do next.
 
 ## Config
 
-See [docs/configuration.md](docs/configuration.md) for config discovery,
-health/style settings, rule levels, security categories, and suppression
-examples.
+See [docs/configuration.md](docs/configuration.md).
 
 ## Full Issue List
 
-Run this for the live list:
+See [docs/issue-types.md](docs/issue-types.md). For the installed binary's exact
+list, run:
 
 ```bash
 dart-decimate schema --format json | jq .issue_types
 ```
 
-Current issue types:
-
-See [docs/issue-types.md](docs/issue-types.md). Prefer the schema command when
-you need the installed binary's exact list.
+`dart-decimate explain <issue type>` explains one of them.
 
 ## CI
 
@@ -651,20 +602,14 @@ For a complete repository check, including discovered local packages:
 pnpm dlx dart-decimate@0.0.84 --strict
 ```
 
-This runs every enabled check from the repository root. The default duplication
-threshold is zero, and `--strict` makes warnings fail too. Remove `--strict` if
-CI should fail only for error-level findings or duplicated code.
+This runs every enabled check from the repository root, and `--strict` makes
+warnings fail too. Remove `--strict` if CI should fail only for error-level
+findings or duplicated code.
 
 Use `json --strict` instead when CI needs the `dart-decimate.report.v1` JSON
 report rather than the readable terminal report.
 
-CI can use both the JSON `verdict` and the process exit code:
-
-- `0`: pass
-- `1`: error-level findings, the duplication threshold failed, or `--strict`
-  found any warning
-- `2`: invalid command, configuration, or runtime error
-- `8`: new security candidates failed a security gate
+CI can use both the JSON `verdict` and the [exit code](#start-here).
 
 See [docs/ci.md](docs/ci.md) for CI checks, PR gates, hook setup, CI
 templates, and review-thread reconciliation.
@@ -691,15 +636,12 @@ This repository forbids `unsafe_code`.
 
 ## Release Flow
 
-Current source version: `0.0.84`.
-
-After the first public release, changes should go through pull requests. PRs to
-`main` must bump both `Cargo.toml` and `package.json` above the base branch and to
+Changes go through pull requests. PRs to `main` must bump both `Cargo.toml` and `package.json` above the base branch and to
 an unpublished npm version. The sole exception is a change with nothing to
 release: `Cargo.toml`, `Cargo.lock`, `src`, `npm`, `assets` and `LICENSE` are
 the same as before, and `package.json` differs at most in `packageManager`, in
-its development dependencies and in scripts that an installer does not run. A merge with nothing
-to release builds and publishes nothing. `README.md` is in the npm package but
+its development dependencies and in scripts that an installer does not run. A
+merge with nothing to release builds and publishes nothing. `README.md` is in the npm package but
 does not count: a change of only README text reaches npm with the next release.
 A version that is not on npm never counts as nothing to release.
 
@@ -720,9 +662,6 @@ To release a new version:
 Release reruns for the same commit may update GitHub release assets. If the npm
 package already exists for that commit, the publish step is skipped; a reused tag
 or npm version from another commit fails.
-
-Hard Eng runs its checks before a push and in CI. The `project` workflow runs
-the Rust, package, version and release checks listed in [docs/ci.md](docs/ci.md).
 
 ## License
 

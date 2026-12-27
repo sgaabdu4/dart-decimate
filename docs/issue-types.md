@@ -34,6 +34,7 @@ unresolved-dependency
 part-of-violation
 unused-dependency
 unused-dev-dependency
+dev-dependency-in-production
 test-only-dependency
 unused-dependency-override
 misconfigured-dependency-override
@@ -48,6 +49,9 @@ coverage-gap
 high-crap-score
 health-hotspot
 refactoring-target
+raw-flutter-style-value
+near-duplicate-theme-token
+unused-theme-extension-token
 feature-flag
 security-candidate
 stale-suppression
