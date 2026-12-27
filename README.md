@@ -579,6 +579,18 @@ ask what is safest to do next.
 
 `fix_apply` is the only mutating MCP tool and requires explicit `yes: true`.
 
+## All Commands And Options
+
+`dart-decimate --help` lists every command, `dart-decimate <command> --help` its options, and
+`dart-decimate schema` prints both and all issue types as JSON.
+
+To start in a project with old findings (not in `audit`):
+
+- `--save-baseline PATH` writes the current findings; `--baseline PATH` hides them later.
+- `--save-regression-baseline PATH` writes the current counts; `--regression-baseline PATH`
+  with `--fail-on-regression` fails only when they grow. `--tolerance 2` or `10%` allows some growth.
+- `audit` takes `--dead-code-baseline`, `--health-baseline` and `--dupes-baseline` instead.
+
 ## Config
 
 See [docs/configuration.md](docs/configuration.md).
