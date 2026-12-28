@@ -931,30 +931,15 @@ String helper(OtherThing thing) {
 }
 ";
 
-#[test]
-fn check_judges_the_parameters_of_a_primary_constructor() -> Result<(), Box<dyn std::error::Error>>
-{
-    let fixture = tempfile::tempdir()?;
-    write(
-        &fixture,
-        "pubspec.yaml",
-        "name: app\npublish_to: none\nenvironment:\n  sdk: ^3.13.0\n",
-    )?;
-    write(
-        &fixture,
-        "lib/far.dart",
-        r"
+const PRIMARY_CONSTRUCTOR_FAR_WIDGET: &str = r"
 import 'main.dart';
 
 class const Far({super.key, required super.distant, super.heading = 'h'}) extends FarBase {
   Widget build(BuildContext context) => Text(distant + heading);
 }
-",
-    )?;
-    write(
-        &fixture,
-        "lib/main.dart",
-        r"
+";
+
+const PRIMARY_CONSTRUCTOR_WIDGETS: &str = r"
 import 'far.dart';
 
 abstract class const FarBase({super.key, required final String distant, required super.heading}) extends Base;
@@ -1030,8 +1015,19 @@ void main() {
   runApp(const Far(distant: 'a'));
   runApp(Checked(amount: 1, count: 1, word: 'w'));
 }
-",
+";
+
+#[test]
+fn check_judges_the_parameters_of_a_primary_constructor() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = tempfile::tempdir()?;
+    write(
+        &fixture,
+        "pubspec.yaml",
+        "name: app\npublish_to: none\nenvironment:\n  sdk: ^3.13.0\n",
     )?;
+    write(&fixture, "lib/far.dart", PRIMARY_CONSTRUCTOR_FAR_WIDGET)?;
+    write(&fixture, "lib/main.dart", PRIMARY_CONSTRUCTOR_WIDGETS)?;
 
     let mut output = Vec::new();
     run_from(
