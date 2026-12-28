@@ -743,11 +743,20 @@ fn callable_parameter_resolution(
     for parameters in direct_parameter_lists(node) {
         for parameter in direct_formal_parameters(parameters) {
             if formal_parameter_name(parameter, source).as_deref() == Some(name) {
+                if node.kind() == "function_expression" && is_untyped_parameter(parameter, source) {
+                    return None;
+                }
                 return Some(declaration_type_resolution(root, parameter, name, source));
             }
         }
     }
     None
+}
+
+fn is_untyped_parameter(parameter: Node<'_>, source: &str) -> bool {
+    parameter
+        .utf8_text(source.as_bytes())
+        .is_ok_and(is_simple_identifier)
 }
 
 fn class_member_resolution(
