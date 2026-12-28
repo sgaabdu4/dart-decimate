@@ -125,7 +125,7 @@ fn initializer_entry_uses_param(
 ) -> bool {
     let mut cursor = entry.walk();
     entry.named_children(&mut cursor).any(|initializer| {
-        if initializer.kind() == "assertion" {
+        if matches!(initializer.kind(), "assertion" | "arguments") {
             return initializer_value_uses_param(initializer, param_name, source);
         }
         if initializer.kind() != "field_initializer" {
