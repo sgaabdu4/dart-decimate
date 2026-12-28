@@ -963,6 +963,17 @@ class const Card({super.key, required final String title, final String? spare}) 
   Widget build(BuildContext context) => Text(title);
 }
 
+class Keyed({required final String id}) extends StatelessWidget {
+  this : super(key: ValueKey(id));
+  Widget build(BuildContext context) => const Text('x');
+}
+
+class OldKeyed extends StatelessWidget {
+  OldKeyed({required this.id}) : super(key: ValueKey(id));
+  final String id;
+  Widget build(BuildContext context) => const Text('x');
+}
+
 class const Plain({super.key, required this.word, this.spare}) extends StatelessWidget {
   final String word;
   final String? spare;
@@ -1012,6 +1023,8 @@ void main() {
   runApp(Saver(onSave: () {}, spare: 'b'));
   runApp(const Plain(word: 'a', spare: 'b'));
   runApp(const Bar());
+  runApp(Keyed(id: 'a'));
+  runApp(OldKeyed(id: 'a'));
   runApp(const OldBar(spare: 'b'));
   runApp(const Info(heading: 'a', spare: 'b'));
   runApp(const Far(distant: 'a'));
