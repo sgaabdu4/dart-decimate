@@ -67,8 +67,8 @@ capture of coverage remains future work; coverage comes from local files.
   same envelope and always exit 0.
 - `audit --gate new-only` fails only on introduced error findings and keeps
   related pre-existing findings visible.
-- Only `fix --apply` and the MCP tool `fix_apply` with `yes: true` change source
-  files. `init`, `hooks`, and `ci-template gitlab --vendor` write their own
+- Only `fix --yes`, `fix --apply --confirm`, and the MCP tool `fix_apply` with
+  `yes: true` change source files. `init`, `hooks`, and `ci-template gitlab --vendor` write their own
   files and overwrite others only with `--force`.
 - Safe fixes cover simple cases only. A multi-line declaration stays
   trace-only, and a dead file found in `--production` mode is not auto-fixable.
