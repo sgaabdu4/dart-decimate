@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A person or an agent that opens the project reads shorter documents, and what they say is true.",
+  "scope": "README.md, PRODUCT.md, AGENTS.md and three documents lose repeats and get wrong facts corrected. A finished plan goes. No command, rule or output changes. Hard Eng moves to a new version.",
+  "undo": "Revert the merge commit. No step outside Git.",
+  "criteria": [
+    {
+      "id": "no-release",
+      "text": "A change of the documents starts no release.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/js/release-needed.test.mjs",
+        "test": "changes outside the published files need no release"
+      }
+    },
+    {
+      "id": "same-version",
+      "text": "The version stays as it is when there is nothing to release.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/js/release-needed.test.mjs",
+        "test": "version bump accepts unchanged versions with nothing to release"
+      }
+    }
+  ]
+}
