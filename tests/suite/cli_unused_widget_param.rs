@@ -942,10 +942,53 @@ fn check_judges_the_parameters_of_a_primary_constructor() -> Result<(), Box<dyn 
     )?;
     write(
         &fixture,
+        "lib/far.dart",
+        r"
+import 'main.dart';
+
+class const Far({super.key, required super.distant, super.heading = 'h'}) extends FarBase {
+  Widget build(BuildContext context) => Text(distant + heading);
+}
+",
+    )?;
+    write(
+        &fixture,
         "lib/main.dart",
         r"
+import 'far.dart';
+
+abstract class const FarBase({super.key, required final String distant, required super.heading}) extends Base;
+
 class const Card({super.key, required final String title, final String? spare}) extends StatelessWidget {
   Widget build(BuildContext context) => Text(title);
+}
+
+class const Plain({super.key, required this.word, this.spare}) extends StatelessWidget {
+  final String word;
+  final String? spare;
+  Widget build(BuildContext context) => Text(word);
+}
+
+class const Bar({super.key, @override final Size preferredSize = const Size(56)}) extends StatelessWidget implements PreferredSizeWidget {
+  Widget build(BuildContext context) => const Text('x');
+}
+
+class OldBar extends StatelessWidget implements PreferredSizeWidget {
+  const OldBar({super.key, this.preferredSize = const Size(56), this.spare});
+  /// The height.
+  @override
+  final Size preferredSize;
+  final String? spare;
+  Widget build(BuildContext context) => const Text('x');
+}
+
+abstract class const Base({super.key, required final String heading, final String? spare}) extends StatelessWidget {
+  Widget body(BuildContext context);
+  Widget build(BuildContext context) => body(context);
+}
+
+class const Info({super.key, required super.heading, super.spare}) extends Base {
+  Widget body(BuildContext context) => Text(heading);
 }
 
 class const Saver({super.key, required final void Function() onSave, final String? spare}) extends StatefulWidget {
@@ -967,6 +1010,11 @@ class Checked({super.key, required final int amount, required final int count, r
 void main() {
   runApp(const Card(title: 'a', spare: 'b'));
   runApp(Saver(onSave: () {}, spare: 'b'));
+  runApp(const Plain(word: 'a', spare: 'b'));
+  runApp(const Bar());
+  runApp(const OldBar(spare: 'b'));
+  runApp(const Info(heading: 'a', spare: 'b'));
+  runApp(const Far(distant: 'a'));
   runApp(Checked(amount: 1, count: 1, word: 'w'));
 }
 ",
@@ -987,7 +1035,16 @@ void main() {
 
     let mut targets = unused_widget_targets(&json);
     targets.sort_unstable();
-    assert_eq!(targets, ["Card.spare", "Saver.spare"]);
+    assert_eq!(
+        targets,
+        [
+            "Base.spare",
+            "Card.spare",
+            "OldBar.spare",
+            "Plain.spare",
+            "Saver.spare"
+        ]
+    );
 
     Ok(())
 }

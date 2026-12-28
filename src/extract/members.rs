@@ -61,7 +61,7 @@ fn header_without_parameters(node: Node<'_>, end: usize, source: &str) -> String
         .to_owned()
 }
 
-fn primary_constructor(class: Node<'_>) -> Option<Node<'_>> {
+pub(crate) fn primary_constructor(class: Node<'_>) -> Option<Node<'_>> {
     let mut cursor = class.walk();
     class
         .named_children(&mut cursor)
