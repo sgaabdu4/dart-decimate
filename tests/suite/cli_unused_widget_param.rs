@@ -931,6 +931,67 @@ String helper(OtherThing thing) {
 }
 ";
 
+#[test]
+fn check_judges_the_parameters_of_a_primary_constructor() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = tempfile::tempdir()?;
+    write(
+        &fixture,
+        "pubspec.yaml",
+        "name: app\npublish_to: none\nenvironment:\n  sdk: ^3.13.0\n",
+    )?;
+    write(
+        &fixture,
+        "lib/main.dart",
+        r"
+class const Card({super.key, required final String title, final String? spare}) extends StatelessWidget {
+  Widget build(BuildContext context) => Text(title);
+}
+
+class const Saver({super.key, required final void Function() onSave, final String? spare}) extends StatefulWidget {
+  State<Saver> createState() => _SaverState();
+}
+
+class _SaverState extends State<Saver> {
+  Widget build(BuildContext context) => TextButton(onPressed: widget.onSave);
+}
+
+class Checked({super.key, required final int amount, required final int count, required final String word}) extends StatelessWidget {
+  this : assert(amount > 0) {
+    print(count);
+  }
+  final String text = 'a $word';
+  Widget build(BuildContext context) => Text(text);
+}
+
+void main() {
+  runApp(const Card(title: 'a', spare: 'b'));
+  runApp(Saver(onSave: () {}, spare: 'b'));
+  runApp(Checked(amount: 1, count: 1, word: 'w'));
+}
+",
+    )?;
+
+    let mut output = Vec::new();
+    run_from(
+        [
+            "dart-decimate",
+            "check",
+            fixture.path().to_str().unwrap_or("."),
+            "--format",
+            "json",
+        ],
+        &mut output,
+    )?;
+    let json = serde_json::from_slice::<Value>(&output)?;
+
+    let mut targets = unused_widget_targets(&json);
+    targets.sort_unstable();
+    assert_eq!(targets, ["Card.spare", "Saver.spare"]);
+
+    Ok(())
+}
+
 fn widget_fixture() -> Result<TempDir, std::io::Error> {
     let fixture = tempfile::tempdir()?;
     write(&fixture, "pubspec.yaml", "name: app\n")?;

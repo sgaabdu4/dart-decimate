@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A person who checks a Dart project gets a result for newer Dart code that the tool refused before, and hears of fields that are only set and never read.",
-  "scope": "The Dart grammar moves from 0.2 to 0.3, and the code uses its new names. A list that a cascade builds now counts as changed, so a process call with it is reported. Two npm scripts get their format. A security action and Hard Eng move up. The version goes to 0.0.85. Commands, options and the report format stay.",
+  "scope": "The Dart grammar moves from 0.2 to 0.3, and the code uses its new names. A list that a cascade builds now counts as changed, so a process call with it is reported. Two npm scripts get their format, and one npm test gets the time that a cold machine needs. A security action and Hard Eng move up. The version goes to 0.0.85. Commands, options and the report format stay.",
   "undo": "Revert the merge commit and release a higher version. Published versions stay on npm.",
   "criteria": [
     {
@@ -56,6 +56,24 @@
         "kind": "test",
         "file": "tests/suite/cli_widget_lifecycle.rs",
         "test": "check_reports_context_in_set_state_after_await"
+      }
+    },
+    {
+      "id": "primary-constructor-fields",
+      "text": "A dead field in a Dart 3.13 primary constructor is reported like one in an ordinary class.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_public_members.rs",
+        "test": "strict_check_judges_the_fields_of_a_primary_constructor"
+      }
+    },
+    {
+      "id": "primary-constructor-widgets",
+      "text": "A widget parameter in a primary constructor that nothing reads is reported.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_widget_param.rs",
+        "test": "check_judges_the_parameters_of_a_primary_constructor"
       }
     },
     {

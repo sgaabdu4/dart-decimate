@@ -23,16 +23,16 @@ pub(super) fn push_class_like_members(
     let Some(owner) = declaration_owner_name(node, source) else {
         return;
     };
-    let Some(body) = node.child_by_field_name("body") else {
-        return;
-    };
     let start = members.len();
-    collect_class_like_members(members, &owner, body, source);
-    let header = source
-        .get(node.start_byte()..body.start_byte())
-        .unwrap_or_default();
-    let supertypes = header_supertypes(owner, header);
-    let annotated = header_is_annotated(header);
+    push_declaring_parameters(members, &owner, node, source);
+    let body = node.child_by_field_name("body");
+    if let Some(body) = body {
+        collect_class_like_members(members, &owner, body, source);
+    }
+    let header_end = body.map_or_else(|| node.end_byte(), |body| body.start_byte());
+    let header = header_without_parameters(node, header_end, source);
+    let supertypes = header_supertypes(owner, &header);
+    let annotated = header_is_annotated(&header);
     if annotated {
         for member in &mut members[start..] {
             member.contract = true;
@@ -41,6 +41,98 @@ pub(super) fn push_class_like_members(
     let extends_a_type = node.kind() != "extension_declaration";
     if extends_a_type && (annotated || supertypes.has_clauses()) {
         class_supertypes.push(supertypes);
+    }
+}
+
+fn header_without_parameters(node: Node<'_>, end: usize, source: &str) -> String {
+    let parameters = primary_constructor(node)
+        .and_then(|constructor| constructor.child_by_field_name("parameters"));
+    let (before, after) = parameters.map_or((end, end), |parameters| {
+        (parameters.start_byte(), parameters.end_byte())
+    });
+    let header = [
+        source.get(node.start_byte()..before),
+        source.get(after..end),
+    ];
+    header
+        .map(Option::unwrap_or_default)
+        .join(" ")
+        .trim_end_matches(';')
+        .to_owned()
+}
+
+fn primary_constructor(class: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = class.walk();
+    class
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "primary_constructor")
+}
+
+pub(crate) struct DeclaringParameter<'tree> {
+    pub(crate) constructor: Node<'tree>,
+    pub(crate) parameter: Node<'tree>,
+    pub(crate) name: Node<'tree>,
+}
+
+pub(crate) fn declaring_parameters<'tree>(
+    class: Node<'tree>,
+    source: &str,
+) -> Vec<DeclaringParameter<'tree>> {
+    let Some(constructor) = primary_constructor(class) else {
+        return Vec::new();
+    };
+    let Some(list) = constructor.child_by_field_name("parameters") else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let mut stack = vec![list];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "formal_parameter" {
+            if declares_field(node, source)
+                && let Some(name) = node.child_by_field_name("name")
+            {
+                found.push(DeclaringParameter {
+                    constructor,
+                    parameter: node,
+                    name,
+                });
+            }
+            continue;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
+    }
+    found.sort_by_key(|parameter| parameter.name.start_byte());
+    found
+}
+
+fn declares_field(parameter: Node<'_>, source: &str) -> bool {
+    parameter.utf8_text(source.as_bytes()).is_ok_and(|text| {
+        text.split_whitespace()
+            .find(|word| !matches!(*word, "required" | "covariant"))
+            .is_some_and(|word| matches!(word, "final" | "var"))
+    })
+}
+
+fn push_declaring_parameters(
+    members: &mut Vec<MemberDeclaration>,
+    owner: &str,
+    class: Node<'_>,
+    source: &str,
+) {
+    for declaring in declaring_parameters(class, source) {
+        let Ok(name) = declaring.name.utf8_text(source.as_bytes()) else {
+            continue;
+        };
+        members.push(MemberDeclaration {
+            owner: owner.to_owned(),
+            kind: MemberKind::Field,
+            name: name.to_owned(),
+            return_type: None,
+            contract: member_is_annotated(declaring.parameter, source),
+            has_body: true,
+            location: declaring.name.start_position().into(),
+        });
     }
 }
 

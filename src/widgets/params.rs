@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::reads::direct_identifier_shadowed_before;
 use crate::Location;
+use crate::extract::declaring_parameters;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WidgetParamCandidate {
@@ -47,6 +48,20 @@ pub(super) fn constructor_params(
             params.entry(candidate.name.clone()).or_insert(candidate);
         }
     }
+    for declaring in declaring_parameters(class, source) {
+        if !is_named_parameter(declaring.parameter, declaring.constructor, source) {
+            continue;
+        }
+        if let Ok(name) = declaring.name.utf8_text(source.as_bytes()) {
+            params
+                .entry(name.to_owned())
+                .or_insert(WidgetParamCandidate {
+                    name: name.to_owned(),
+                    field_name: name.to_owned(),
+                    location: declaring.name.start_position().into(),
+                });
+        }
+    }
     params.into_values().collect()
 }
 
@@ -57,6 +72,18 @@ pub(super) fn constructor_initializers_use_param(
     param_name: &str,
     source: &str,
 ) -> bool {
+    let mut signatures = Vec::new();
+    collect_nodes(class, "primary_constructor_body_signature", &mut signatures);
+    let mut primary_entries = Vec::new();
+    for signature in signatures {
+        collect_nodes(signature, "initializer_list_entry", &mut primary_entries);
+    }
+    if primary_entries
+        .into_iter()
+        .any(|entry| initializer_entry_uses_param(entry, field_name, param_name, source))
+    {
+        return true;
+    }
     let mut declarations = Vec::new();
     collect_nodes_in(class, &["declaration"], &mut declarations);
     declarations.into_iter().any(|declaration| {

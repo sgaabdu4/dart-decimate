@@ -115,8 +115,17 @@ fn type_tokens_in_params(source: &str, start: usize, end: usize) -> Vec<Token> {
 }
 
 fn type_tokens_in_param(source: &str, start: usize, end: usize) -> Vec<Token> {
-    let tokens = identifier_tokens(source, start, end)
+    let default_start = source[start..end]
+        .find('=')
+        .map_or(end, |offset| start + offset);
+    let tokens = identifier_tokens(source, start, end);
+    let name_start = tokens
+        .iter()
+        .rfind(|token| token.start < default_start)
+        .map(|token| token.start);
+    let tokens = tokens
         .into_iter()
+        .filter(|token| Some(token.start) != name_start)
         .filter(|token| !token.preceded_by_dot)
         .filter(|token| !is_parameter_modifier(&token.text))
         .filter(|token| !is_builtin_type(&token.text))

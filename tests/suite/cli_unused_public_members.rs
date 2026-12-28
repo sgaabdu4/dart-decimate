@@ -179,6 +179,78 @@ fn strict_check_fails_a_field_that_only_the_constructor_sets()
 }
 
 #[test]
+fn strict_check_judges_the_fields_of_a_primary_constructor()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempfile::tempdir()?;
+    write(
+        &fixture,
+        "pubspec.yaml",
+        "name: app\npublish_to: none\nenvironment:\n  sdk: ^3.13.0\n",
+    )?;
+    write(
+        &fixture,
+        "lib/main.dart",
+        r"
+abstract interface class Named {
+  String get spareName;
+}
+
+class const Badge(final String label, [final String? spareHint]);
+
+class Point(var int x, final int y, {final int spareZ = 0, int seed = 1}) {
+  final int total = x + y + seed;
+}
+
+class Client(final String _host, final String _spareToken, final _Mode _mode) {
+  String get text => '$_host $_mode';
+}
+
+class _Mode(final int rank);
+
+enum const Level(final int rank, final int spareRank) {
+  low(1, 2);
+}
+
+class Label(@override final String spareName) implements Named;
+
+class Dog(super.spareKind) extends Animal;
+
+class Animal(final String spareKind);
+
+void main() {
+  print(const Badge('a').label);
+  print(Point(1, 2).total);
+  print(Client('a', 'b', _Mode(1)).text);
+  print(Level.low.rank);
+  print(Label('a'));
+  print(Dog('b'));
+}
+",
+    )?;
+
+    let (_, json) = strict_check(&fixture)?;
+
+    let messages = member_messages(&json);
+    let mut members = messages
+        .iter()
+        .filter_map(|message| message.split_whitespace().find(|word| word.contains('.')))
+        .collect::<Vec<_>>();
+    members.sort_unstable();
+    assert_eq!(
+        members,
+        [
+            "Animal.spareKind",
+            "Badge.spareHint",
+            "Client._spareToken",
+            "Named.spareName",
+            "Point.spareZ"
+        ]
+    );
+
+    Ok(())
+}
+
+#[test]
 fn strict_check_keeps_fields_that_a_labelled_object_pattern_reads()
 -> Result<(), Box<dyn std::error::Error>> {
     for (body, expected) in [

@@ -472,6 +472,7 @@ const DECLARATION_NAME_OWNER_KINDS: &[&str] = &[
     "redirecting_factory_constructor_signature",
     "setter_signature",
     "static_final_declaration",
+    "super_formal_parameter",
     "type_alias",
 ];
 
