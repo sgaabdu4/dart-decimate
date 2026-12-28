@@ -50,6 +50,19 @@ security-candidate = "warn"
 "dart-decimate/security-firebase-api-key" = "error"
 ```
 
+`coverage_gaps = true` needs coverage data: `coverage/lcov.info`, or
+`--coverage PATH`. Without it the command fails with exit code `2`.
+
+Unknown keys are rejected. `dart-decimate config-schema` lists every key and
+`dart-decimate config` prints the resolved settings. Keys for exceptions:
+
+- `ignorePatterns`, `ignoreDependencies`, and `ignoreDependencyOverrides`
+- `includeEntryExports`: also report unused public declarations in entry
+  libraries; `main` stays protected
+- `health.thresholdOverrides`: other limits for the named files or functions
+- `boundaries.allowUnmatched`: files that need no boundary zone
+- `boundaries.presets`: `layered`, `hexagonal`, `feature-sliced` or `bulletproof`
+
 Allowed feature flags remain visible in the inventory but do not create
 `feature-flag` findings. Inline suppressions can document intent after `--`,
 `because`, or `reason:`, for example:
