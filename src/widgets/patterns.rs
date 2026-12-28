@@ -645,7 +645,7 @@ fn collect_root_aliases_from_declaration_shape(
             child.kind(),
             "initialized_identifier"
                 | "initialized_identifier_list"
-                | "initialized_variable_definition"
+                | "initialized_variable_declaration"
                 | "variable_declaration_list"
         ) {
             collect_root_aliases_from_declaration_shape(child, roots, source);
@@ -664,7 +664,7 @@ pub(super) fn declaration_binds_name(node: Node<'_>, name: &str, source: &str) -
         node.kind(),
         "local_variable_declaration"
             | "initialized_identifier_list"
-            | "initialized_variable_definition"
+            | "initialized_variable_declaration"
             | "initialized_identifier"
             | "variable_declaration_list"
     ) {
@@ -691,7 +691,7 @@ fn pattern_variable_declaration_binds_name(node: Node<'_>, name: &str, source: &
 fn local_alias_for_root(node: Node<'_>, roots: &BTreeSet<String>, source: &str) -> Option<String> {
     if !matches!(
         node.kind(),
-        "initialized_identifier" | "initialized_variable_definition"
+        "initialized_identifier" | "initialized_variable_declaration"
     ) {
         return None;
     }
@@ -2073,7 +2073,7 @@ pub(super) fn class_member_names(class: Node<'_>, source: &str) -> BTreeSet<Stri
 
 fn collect_class_member_names(node: Node<'_>, source: &str, names: &mut BTreeSet<String>) {
     match node.kind() {
-        "class_member" => {
+        "member_declaration" => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 collect_class_member_names(child, source, names);
@@ -2350,7 +2350,7 @@ fn binding_name(node: Node<'_>, source: &str) -> Option<String> {
         node.kind(),
         "formal_parameter"
             | "initialized_identifier"
-            | "initialized_variable_definition"
+            | "initialized_variable_declaration"
             | "typed_identifier"
             | "variable_pattern"
     ) {
@@ -2481,7 +2481,7 @@ fn field_text(node: Node<'_>, field_name: &str, source: &str) -> Option<String> 
 fn is_type_child(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
-        "type_identifier" | "identifier" | "qualified" | "type"
+        "type_identifier" | "identifier" | "qualified_name" | "type"
     )
 }
 

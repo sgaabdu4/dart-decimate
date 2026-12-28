@@ -748,8 +748,11 @@ class WrappedPatternWidget extends StatelessWidget {
   final Object subtitle;
   final String unused;
   Widget build(BuildContext context) {
-    final WrappedPatternWidget(:title?, :subtitle as String) = this;
-    return Text('$title$subtitle');
+    final WrappedPatternWidget(:subtitle as String) = this;
+    if (this case WrappedPatternWidget(:final title?)) {
+      return Text('$title$subtitle');
+    }
+    return Text(subtitle);
   }
 }
 

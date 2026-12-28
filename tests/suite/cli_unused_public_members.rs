@@ -154,6 +154,31 @@ fn strict_check_fails_an_unused_member_of_a_class_in_an_unpublished_package()
 }
 
 #[test]
+fn strict_check_fails_a_field_that_only_the_constructor_sets()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempfile::tempdir()?;
+    write(&fixture, "pubspec.yaml", "name: app\npublish_to: none\n")?;
+    write(
+        &fixture,
+        "lib/main.dart",
+        "import 'src/badge.dart';\n\nvoid main() {\n  print(const Badge('a').label);\n}\n",
+    )?;
+    write(
+        &fixture,
+        "lib/src/badge.dart",
+        "class Badge {\n  const Badge(this.label, {this.hint});\n\n  final String label;\n  final String? hint;\n}\n",
+    )?;
+
+    let (code, json) = strict_check(&fixture)?;
+
+    assert_eq!(code, 1);
+    assert_eq!(json["summary"]["unused_class_members"], 1);
+    assert!(member_messages(&json)[0].contains("Badge.hint"));
+
+    Ok(())
+}
+
+#[test]
 fn strict_check_fails_an_unused_member_of_a_class_in_a_flutter_app()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = tempfile::tempdir()?;

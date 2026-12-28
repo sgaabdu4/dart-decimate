@@ -99,7 +99,7 @@ fn extension_aliases(
     walk(root, &mut |node| {
         if !matches!(
             node.kind(),
-            "initialized_identifier" | "initialized_variable_definition"
+            "initialized_identifier" | "initialized_variable_declaration"
         ) {
             return;
         }

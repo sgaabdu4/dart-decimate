@@ -30,13 +30,9 @@ install()
   });
 
 function readPackageVersion() {
-  const packageJson = JSON.parse(
-    fs.readFileSync(path.join(root, "package.json"), "utf8"),
-  );
+  const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   const version =
-    packageJson instanceof Object && "version" in packageJson
-      ? packageJson.version
-      : undefined;
+    packageJson instanceof Object && "version" in packageJson ? packageJson.version : undefined;
   if (typeof version === "string") {
     return version;
   }
@@ -94,20 +90,14 @@ function extractArchive(assetName, archivePath, destination) {
   }
   if (extract.status !== 0) {
     const stderr = extract.stderr?.toString().trim();
-    throw new Error(
-      `could not extract ${assetName}${stderr ? `: ${stderr}` : ""}`,
-    );
+    throw new Error(`could not extract ${assetName}${stderr ? `: ${stderr}` : ""}`);
   }
 }
 
 /** @param {string} assetName @param {string} staging */
 function activateCachedBinaries(assetName, staging) {
-  const binaries = ["dart-decimate", "dart-decimate-mcp"].map(
-    (binary) => `${binary}${exeExt}`,
-  );
-  const missing = binaries.find(
-    (binary) => !fs.existsSync(path.join(staging, binary)),
-  );
+  const binaries = ["dart-decimate", "dart-decimate-mcp"].map((binary) => `${binary}${exeExt}`);
+  const missing = binaries.find((binary) => !fs.existsSync(path.join(staging, binary)));
   if (missing) {
     throw new Error(`${assetName} did not contain ${missing}`);
   }
@@ -154,36 +144,20 @@ function supportsPrebuiltTarget(platform, arch) {
 /** @param {string} url @param {string} destination @param {number} redirectCount @returns {Promise<unknown>} */
 function download(url, destination, redirectCount) {
   if (redirectCount > 5) {
-    return Promise.reject(
-      new Error(`too many redirects while downloading ${url}`),
-    );
+    return Promise.reject(new Error(`too many redirects while downloading ${url}`));
   }
 
   return new Promise((resolve, reject) => {
     const client = url.startsWith("http://") ? http : https;
     const request = client.get(url, (response) =>
-      handleDownloadResponse(
-        response,
-        url,
-        destination,
-        redirectCount,
-        resolve,
-        reject,
-      ),
+      handleDownloadResponse(response, url, destination, redirectCount, resolve, reject),
     );
     request.on("error", reject);
   });
 }
 
 /** @param {import("node:http").IncomingMessage} response @param {string} url @param {string} destination @param {number} redirectCount @param {(value: unknown) => void} resolve @param {(reason: unknown) => void} reject */
-function handleDownloadResponse(
-  response,
-  url,
-  destination,
-  redirectCount,
-  resolve,
-  reject,
-) {
+function handleDownloadResponse(response, url, destination, redirectCount, resolve, reject) {
   const location = redirectLocation(response);
   if (location) {
     response.resume();
@@ -196,10 +170,7 @@ function handleDownloadResponse(
     reject(new Error(`download ${url} returned HTTP ${response.statusCode}`));
     return;
   }
-  pipeline(response, fs.createWriteStream(destination, { mode: 0o600 })).then(
-    resolve,
-    reject,
-  );
+  pipeline(response, fs.createWriteStream(destination, { mode: 0o600 })).then(resolve, reject);
 }
 
 /** @param {import("node:http").IncomingMessage} response */
@@ -229,9 +200,7 @@ function handleBuildStartError(error, prebuiltError) {
   }
   if (error.code === "ENOENT") {
     if (prebuiltError instanceof Error) {
-      console.error(
-        `dart-decimate: prebuilt install failed: ${prebuiltError.message}`,
-      );
+      console.error(`dart-decimate: prebuilt install failed: ${prebuiltError.message}`);
     }
     console.error(
       "dart-decimate: Rust/Cargo is required as a fallback because a prebuilt binary " +
@@ -245,12 +214,7 @@ function handleBuildStartError(error, prebuiltError) {
 
 function cacheBuiltBinaries() {
   for (const binary of ["dart-decimate", "dart-decimate-mcp"]) {
-    const builtBinary = path.join(
-      root,
-      "target",
-      "release",
-      `${binary}${exeExt}`,
-    );
+    const builtBinary = path.join(root, "target", "release", `${binary}${exeExt}`);
     const cachedBinary = path.join(cacheDir, `${binary}${exeExt}`);
     fs.copyFileSync(builtBinary, cachedBinary);
     if (process.platform !== "win32") {

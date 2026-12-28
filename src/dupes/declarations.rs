@@ -92,7 +92,7 @@ fn bodyless_member_lines(path: &Path, source: &str) -> BTreeSet<usize> {
 }
 
 fn collect_bodyless_lines(node: tree_sitter::Node<'_>, source: &str, lines: &mut BTreeSet<usize>) {
-    if node.kind() == "class_member" {
+    if node.kind() == "member_declaration" {
         let mut cursor = node.walk();
         let bodyless = node.named_children(&mut cursor).any(|child| {
             child.kind() == "declaration" && {

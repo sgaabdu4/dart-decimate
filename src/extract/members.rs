@@ -191,8 +191,8 @@ fn collect_class_like_members(
     let mut cursor = body.walk();
     for child in body.named_children(&mut cursor) {
         match child.kind() {
-            "enum_constant" => push_member(members, owner, MemberKind::EnumConstant, child, source),
-            "class_member" => push_class_member(members, owner, child, source),
+            "enum_entry" => push_member(members, owner, MemberKind::EnumConstant, child, source),
+            "member_declaration" => push_class_member(members, owner, child, source),
             _ => {}
         }
     }

@@ -200,7 +200,7 @@ fn contextual_constructor_names(root: Node<'_>, source: &str) -> Vec<ContextualC
             let mut cursor = node.walk();
             for definition in node
                 .named_children(&mut cursor)
-                .filter(|child| child.kind() == "initialized_variable_definition")
+                .filter(|child| child.kind() == "initialized_variable_declaration")
             {
                 if let Some(target) = contextual_initialized_variable_target(definition, source) {
                     constructors.push(ContextualConstructor::TypedInitializer { target });

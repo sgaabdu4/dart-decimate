@@ -412,7 +412,7 @@ fn initialized_binding_name(root: Node<'_>, source: &str, index: usize) -> Optio
         if matches!(
             node.kind(),
             "initialized_identifier"
-                | "initialized_variable_definition"
+                | "initialized_variable_declaration"
                 | "static_final_declaration"
         ) && node
             .child_by_field_name("value")

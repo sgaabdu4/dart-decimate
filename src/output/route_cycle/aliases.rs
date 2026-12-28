@@ -464,7 +464,7 @@ fn collect_route_aliases_from_declaration_shape(
             child.kind(),
             "initialized_identifier"
                 | "initialized_identifier_list"
-                | "initialized_variable_definition"
+                | "initialized_variable_declaration"
                 | "variable_declaration_list"
         ) {
             collect_route_aliases_from_declaration_shape(
@@ -505,7 +505,7 @@ fn route_alias_from_initialized_node(
 ) -> Option<String> {
     if !matches!(
         node.kind(),
-        "initialized_identifier" | "initialized_variable_definition"
+        "initialized_identifier" | "initialized_variable_declaration"
     ) {
         return None;
     }
@@ -741,7 +741,7 @@ fn binding_name(node: Node<'_>, source: &str) -> Option<String> {
         node.kind(),
         "formal_parameter"
             | "initialized_identifier"
-            | "initialized_variable_definition"
+            | "initialized_variable_declaration"
             | "typed_identifier"
             | "variable_pattern"
     ) {

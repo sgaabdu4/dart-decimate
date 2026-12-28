@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "outcome": "A person who checks a Dart project gets a result for newer Dart code that the tool refused before, and hears of fields that are only set and never read.",
+  "scope": "The Dart grammar moves from 0.2 to 0.3, and the code uses its new names. A list that a cascade builds now counts as changed, so a process call with it is reported. Two npm scripts get their format. A security action and Hard Eng move up. The version goes to 0.0.85. Commands, options and the report format stay.",
+  "undo": "Revert the merge commit and release a higher version. Published versions stay on npm.",
+  "criteria": [
+    {
+      "id": "constructor-only-field",
+      "text": "A field that only the constructor sets and nothing reads is reported as unused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_public_members.rs",
+        "test": "strict_check_fails_a_field_that_only_the_constructor_sets"
+      }
+    },
+    {
+      "id": "cascade-list",
+      "text": "A process call with a list that a cascade adds a variable to is reported.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_process_exec_arguments.rs",
+        "test": "process_calls_are_safe_only_with_fixed_executables_and_placed_variable_arguments"
+      }
+    },
+    {
+      "id": "pattern-fields",
+      "text": "Fields that an object pattern reads still count as used.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_widget_param.rs",
+        "test": "check_counts_only_matching_widget_object_pattern_fields_as_usage"
+      }
+    },
+    {
+      "id": "reserved-names",
+      "text": "Code with a constructor name that Dart does not allow is still refused.",
+      "proof": {
+        "kind": "pin",
+        "file": "src/dart_parser.rs",
+        "test": "strict_parse_rejects_reserved_concise_constructor_names"
+      }
+    },
+    {
+      "id": "same-versions",
+      "text": "The program, the npm package and the documents name the same version.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/js/release-guards.test.mjs",
+        "test": "version sync accepts matching manifests and lockfile"
+      }
+    }
+  ]
+}
