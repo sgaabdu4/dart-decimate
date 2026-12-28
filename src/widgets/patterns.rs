@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 use super::{reads::scoped_header_binding_exists, simple_type_name};
+use crate::extract::declaring_parameters;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ObjectPatternHelper {
@@ -2060,10 +2061,14 @@ fn root_node(mut node: Node<'_>) -> Node<'_> {
 }
 
 pub(super) fn class_member_names(class: Node<'_>, source: &str) -> BTreeSet<String> {
+    let mut names = declaring_parameters(class, source)
+        .into_iter()
+        .filter_map(|declaring| declaring.name.utf8_text(source.as_bytes()).ok())
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
     let Some(body) = class.child_by_field_name("body") else {
-        return BTreeSet::new();
+        return names;
     };
-    let mut names = BTreeSet::new();
     let mut cursor = body.walk();
     for child in body.named_children(&mut cursor) {
         collect_class_member_names(child, source, &mut names);
@@ -2094,6 +2099,50 @@ fn collect_class_member_names(node: Node<'_>, source: &str, names: &mut BTreeSet
         }
         _ => {}
     }
+}
+
+pub(super) fn overriding_field_names(class: Node<'_>, source: &str) -> BTreeSet<String> {
+    let mut names = declaring_parameters(class, source)
+        .into_iter()
+        .filter(|declaring| has_override(declaring.parameter, source))
+        .filter_map(|declaring| declaring.name.utf8_text(source.as_bytes()).ok())
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    let Some(body) = class.child_by_field_name("body") else {
+        return names;
+    };
+    let mut cursor = body.walk();
+    for member in body.named_children(&mut cursor) {
+        if has_override(member, source) {
+            collect_class_member_names(member, source, &mut names);
+        }
+    }
+    names
+}
+
+fn has_override(node: Node<'_>, source: &str) -> bool {
+    let is_override = |candidate: Node<'_>| {
+        candidate.kind() == "annotation"
+            && field_text(candidate, "name", source).as_deref() == Some("override")
+    };
+    let mut cursor = node.walk();
+    if node.named_children(&mut cursor).any(is_override) {
+        return true;
+    }
+    let mut sibling = node.prev_named_sibling();
+    while let Some(candidate) = sibling {
+        if is_override(candidate) {
+            return true;
+        }
+        if !matches!(
+            candidate.kind(),
+            "annotation" | "comment" | "documentation_comment"
+        ) {
+            return false;
+        }
+        sibling = candidate.prev_named_sibling();
+    }
+    false
 }
 
 fn class_declares_member(class: Node<'_>, name: &str, source: &str) -> bool {

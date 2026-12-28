@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use tree_sitter::Node;
 
+use super::patterns::overriding_field_names;
 use super::reads::direct_identifier_shadowed_before;
 use crate::Location;
-use crate::extract::declaring_parameters;
+use crate::extract::{declaring_parameters, primary_constructor};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WidgetParamCandidate {
@@ -62,7 +63,22 @@ pub(super) fn constructor_params(
                 });
         }
     }
-    params.into_values().collect()
+    if let Some(constructor) = primary_constructor(class) {
+        let mut parameters = Vec::new();
+        collect_nodes(constructor, "formal_parameter", &mut parameters);
+        for parameter in parameters {
+            if is_named_parameter(parameter, constructor, source)
+                && let Some(candidate) = field_formal_candidate(parameter, source)
+            {
+                params.entry(candidate.name.clone()).or_insert(candidate);
+            }
+        }
+    }
+    let overriding = overriding_field_names(class, source);
+    params
+        .into_values()
+        .filter(|param| !overriding.contains(&param.field_name))
+        .collect()
 }
 
 pub(super) fn constructor_initializers_use_param(

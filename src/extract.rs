@@ -15,7 +15,7 @@ mod strings;
 use directives::{
     extract_directive, extract_library_name, extract_part_directive, extract_part_of_directive,
 };
-pub(crate) use members::declaring_parameters;
+pub(crate) use members::{declaring_parameters, primary_constructor};
 use members::{push_class_like_members, push_type_alias_target};
 use primary_constructors::{
     extract_primary_constructor_identifier_references,
