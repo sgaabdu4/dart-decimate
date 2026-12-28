@@ -502,7 +502,15 @@ fn is_type_alias_name(parent: Node<'_>, child: Node<'_>) -> bool {
 }
 
 fn is_pattern_field_label(node: Node<'_>, source: &str) -> bool {
-    if !has_ancestor_kind(node, &["object_pattern", "record_pattern"]) {
+    let mut ancestor = node.parent();
+    while let Some(pattern) = ancestor {
+        match pattern.kind() {
+            "record_pattern" => break,
+            "object_pattern" => return false,
+            _ => ancestor = pattern.parent(),
+        }
+    }
+    if ancestor.is_none() {
         return false;
     }
     source

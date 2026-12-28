@@ -82,6 +82,45 @@ fn widget_lifecycle_rules_can_error_or_turn_off() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
+#[test]
+fn check_reports_context_in_set_state_after_await() -> Result<(), Box<dyn std::error::Error>> {
+    for (update, expected) in [
+        ("setState(() => title = Theme.of(context));", 1),
+        ("setState(() { title = Theme.of(context); });", 1),
+        ("onNextTap(() => Theme.of(context));", 0),
+        (
+            "if (!context.mounted) return; setState(() => title = Theme.of(context));",
+            0,
+        ),
+    ] {
+        let fixture = tempfile::tempdir()?;
+        write(&fixture, "pubspec.yaml", "name: app\n")?;
+        write(
+            &fixture,
+            ".dart-decimaterc.json",
+            r#"{ "rules": { "missing-context-mounted-after-await": "warn" } }"#,
+        )?;
+        write(
+            &fixture,
+            "lib/main.dart",
+            &format!(
+                "void main() {{ PageState(); }}\nclass PageState extends State<Page> {{\n  Future<void> save() async {{\n    await doWork();\n    {update}\n  }}\n}}\n"
+            ),
+        )?;
+        let mut output = Vec::new();
+
+        run_check(&fixture, &mut output)?;
+        let json = serde_json::from_slice::<Value>(&output)?;
+
+        assert_eq!(
+            json["summary"]["missing_context_mounted_after_await"], expected,
+            "{update}"
+        );
+    }
+
+    Ok(())
+}
+
 fn lifecycle_fixture() -> Result<TempDir, std::io::Error> {
     let fixture = tempfile::tempdir()?;
     write(&fixture, "pubspec.yaml", "name: app\n")?;

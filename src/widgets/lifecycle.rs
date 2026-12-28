@@ -392,9 +392,18 @@ fn contains_identifier(node: Node<'_>, source: &str, name: &str, root: bool) -> 
     if node.kind() == "identifier" && node.utf8_text(source.as_bytes()).ok() == Some(name) {
         return true;
     }
+    let runs_now = is_set_state_arguments(node, source);
     let mut cursor = node.walk();
     node.named_children(&mut cursor)
-        .any(|child| contains_identifier(child, source, name, false))
+        .any(|child| contains_identifier(child, source, name, runs_now))
+}
+
+fn is_set_state_arguments(node: Node<'_>, source: &str) -> bool {
+    node.kind() == "arguments"
+        && node
+            .parent()
+            .and_then(|call| field_text(call, "function", source))
+            .is_some_and(|function| matches!(function.as_str(), "setState" | "this.setState"))
 }
 
 fn class_name(class: Node<'_>, source: &str) -> Option<String> {

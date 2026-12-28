@@ -179,6 +179,45 @@ fn strict_check_fails_a_field_that_only_the_constructor_sets()
 }
 
 #[test]
+fn strict_check_keeps_fields_that_a_labelled_object_pattern_reads()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (body, expected) in [
+        (
+            "if (shape case Box(wide: final w, high: final h)) print(w * h);",
+            0,
+        ),
+        (
+            "final Box(wide: w, high: h) = shape as Box; print(w * h);",
+            0,
+        ),
+        (
+            "print(switch (shape) { Box(wide: 1, high: 2) => 1, _ => 0 });",
+            0,
+        ),
+        (
+            "if (shape case (wide: final w, high: final h)) print(shape is Box ? w : h);",
+            2,
+        ),
+    ] {
+        let fixture = tempfile::tempdir()?;
+        write(&fixture, "pubspec.yaml", "name: app\npublish_to: none\n")?;
+        write(
+            &fixture,
+            "lib/main.dart",
+            &format!(
+                "class Box {{\n  Box(this.wide, this.high);\n\n  final int wide;\n  final int high;\n}}\n\nvoid show(Object shape) {{\n  {body}\n}}\n\nvoid main() => show(Box(1, 2));\n"
+            ),
+        )?;
+
+        let (_, json) = strict_check(&fixture)?;
+
+        assert_eq!(json["summary"]["unused_class_members"], expected, "{body}");
+    }
+
+    Ok(())
+}
+
+#[test]
 fn strict_check_fails_an_unused_member_of_a_class_in_a_flutter_app()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = tempfile::tempdir()?;

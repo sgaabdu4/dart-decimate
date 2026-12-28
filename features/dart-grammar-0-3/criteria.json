@@ -32,6 +32,33 @@
       }
     },
     {
+      "id": "labelled-pattern",
+      "text": "A field that a pattern reads by its label counts as used.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_public_members.rs",
+        "test": "strict_check_keeps_fields_that_a_labelled_object_pattern_reads"
+      }
+    },
+    {
+      "id": "builder-navigation",
+      "text": "Typed navigation inside a builder with its own context makes no false cycle.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_typed_route_wrapper_cycles.rs",
+        "test": "typed_route_wrapper_is_navigation_without_hiding_non_route_cycles"
+      }
+    },
+    {
+      "id": "set-state-context",
+      "text": "With its rule on, a context used in setState after an await is reported, in both ways to write the closure.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_widget_lifecycle.rs",
+        "test": "check_reports_context_in_set_state_after_await"
+      }
+    },
+    {
       "id": "reserved-names",
       "text": "Code with a constructor name that Dart does not allow is still refused.",
       "proof": {
