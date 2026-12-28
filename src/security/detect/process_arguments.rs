@@ -53,7 +53,7 @@ fn name_is_const(root: Node<'_>, source: &str, name: &str) -> bool {
         if matches!(
             node.kind(),
             "initialized_identifier"
-                | "initialized_variable_definition"
+                | "initialized_variable_declaration"
                 | "static_final_declaration"
         ) && node
             .child_by_field_name("name")

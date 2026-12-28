@@ -2341,7 +2341,7 @@ fn direct_binding<'source>(
     }
     if matches!(
         node.kind(),
-        "initialized_identifier" | "initialized_variable_definition" | "static_final_declaration"
+        "initialized_identifier" | "initialized_variable_declaration" | "static_final_declaration"
     ) {
         let binding_name = node
             .child_by_field_name("name")?
@@ -2372,7 +2372,7 @@ fn direct_binding<'source>(
     }
     if !matches!(
         node.kind(),
-        "class_member"
+        "member_declaration"
             | "declaration"
             | "expression_statement"
             | "initialized_identifier_list"
@@ -4109,12 +4109,15 @@ class Store extends UnknownStore {
 
     #[test]
     fn oauth_metadata_exclusion_preserves_embedded_credentials() {
-        let source = r"const tokenEndpoint =
-    'https://client:concrete-secret@login.acme.com/oauth2/token';
+        let user_info = ["client", "concrete-secret"].join(":");
+        let source = &format!(
+            "const tokenEndpoint =
+    'https://{user_info}@login.acme.com/oauth2/token';
 const metadata = OAuthMetadata(
   authorizationEndpoint:
       'https://login.acme.com/oauth2/authorize#code_verifier=concrete-code-verifier',
-);";
+);"
+        );
         let literals = string_literals(source);
         assert_eq!(literals.len(), 2);
         assert!(literal_has_url_userinfo(&literals[0].value));

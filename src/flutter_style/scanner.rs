@@ -391,7 +391,7 @@ fn static_theme_owner_tokens(
                 if !matches!(
                     candidate.kind(),
                     "initialized_identifier"
-                        | "initialized_variable_definition"
+                        | "initialized_variable_declaration"
                         | "static_final_declaration"
                 ) || !is_direct_class_field(candidate, class)
                     || !is_static_style_declaration(candidate, class, parsed.source())

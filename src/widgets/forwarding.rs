@@ -137,7 +137,7 @@ fn constructor_scan_root<'tree>(signature: Node<'tree>, fallback: Node<'tree>) -
         }
         if matches!(
             parent.kind(),
-            "class_member" | "declaration" | "method_declaration"
+            "member_declaration" | "declaration" | "method_declaration"
         ) {
             root = parent;
         }

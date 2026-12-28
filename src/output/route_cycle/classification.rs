@@ -603,7 +603,7 @@ fn identifier_is_declaration_name(node: Node<'_>) -> bool {
     }
     if matches!(
         parent.kind(),
-        "constructor_param" | "super_formal_parameter"
+        "field_formal_parameter" | "super_formal_parameter"
     ) {
         return node.kind() == "identifier";
     }
@@ -662,7 +662,7 @@ const DECLARATION_NAME_OWNER_KINDS: &[&str] = &[
     "constructor_signature",
     "default_formal_parameter",
     "enum_declaration",
-    "enum_constant",
+    "enum_entry",
     "extension_declaration",
     "extension_type_declaration",
     "factory_constructor_signature",
@@ -671,7 +671,7 @@ const DECLARATION_NAME_OWNER_KINDS: &[&str] = &[
     "function_signature",
     "getter_signature",
     "initialized_identifier",
-    "initialized_variable_definition",
+    "initialized_variable_declaration",
     "mixin_declaration",
     "normal_formal_parameter",
     "operator_signature",

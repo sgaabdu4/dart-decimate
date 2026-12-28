@@ -86,7 +86,7 @@ const BODY_USAGE_SKIP_ANCESTORS: &[&str] = &[
     "constant_constructor_signature",
     "factory_constructor_signature",
     "redirecting_factory_constructor_signature",
-    "constructor_param",
+    "field_formal_parameter",
     "super_formal_parameter",
     "initializers",
     "initializer_list_entry",
@@ -617,7 +617,7 @@ fn binding_name(node: Node<'_>, source: &str) -> Option<String> {
         node.kind(),
         "formal_parameter"
             | "initialized_identifier"
-            | "initialized_variable_definition"
+            | "initialized_variable_declaration"
             | "typed_identifier"
             | "variable_pattern"
     ) {

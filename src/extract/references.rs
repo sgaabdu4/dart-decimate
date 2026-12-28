@@ -203,7 +203,7 @@ fn simple_member_qualifier(node: Node<'_>, source: &str) -> Option<String> {
         }
         return None;
     }
-    if parent.kind() == "qualified" {
+    if parent.kind() == "qualified_name" {
         let qualifier = parent.named_child(0)?;
         let property_index = u32::try_from(parent.named_child_count().checked_sub(1)?).ok()?;
         let property = parent.named_child(property_index)?;
@@ -457,7 +457,7 @@ const DECLARATION_NAME_OWNER_KINDS: &[&str] = &[
     "constructor_signature",
     "default_formal_parameter",
     "enum_declaration",
-    "enum_constant",
+    "enum_entry",
     "extension_declaration",
     "extension_type_declaration",
     "factory_constructor_signature",

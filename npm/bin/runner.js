@@ -5,8 +5,7 @@ const path = require("node:path");
 /** @param {string} binaryName @param {string[]} args */
 function runBinary(binaryName, args) {
   const root = path.resolve(__dirname, "../..");
-  const exeName =
-    process.platform === "win32" ? `${binaryName}.exe` : binaryName;
+  const exeName = process.platform === "win32" ? `${binaryName}.exe` : binaryName;
   const cachedBinary = path.join(root, "npm", "bin-cache", exeName);
   const releaseBinary = path.join(root, "target", "release", exeName);
   const debugBinary = path.join(root, "target", "debug", exeName);
@@ -57,9 +56,7 @@ function handleInstallerResult(result) {
   /** @type {NodeJS.ErrnoException | undefined} */
   const error = result.error;
   if (error && error.code !== "ENOENT") {
-    console.error(
-      `dart-decimate: install step failed to start: ${error.message}`,
-    );
+    console.error(`dart-decimate: install step failed to start: ${error.message}`);
   }
   forwardSignal(result.signal);
 }

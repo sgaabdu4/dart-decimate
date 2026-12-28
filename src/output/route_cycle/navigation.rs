@@ -267,7 +267,7 @@ fn local_go_router_class_has_factory(class: Node<'_>, method: &str, source: &str
     };
     let mut cursor = body.walk();
     body.named_children(&mut cursor).any(|member| {
-        (matches!(member.kind(), "class_member" | "method_declaration")
+        (matches!(member.kind(), "member_declaration" | "method_declaration")
             && static_method_returns_type(member, method, GO_ROUTER, source))
             || (method == "routingConfig" && class_has_named_constructor(member, method, source))
     })
@@ -1165,7 +1165,7 @@ fn binding_name(node: Node<'_>, source: &str) -> Option<String> {
         node.kind(),
         "formal_parameter"
             | "initialized_identifier"
-            | "initialized_variable_definition"
+            | "initialized_variable_declaration"
             | "static_final_declaration"
             | "typed_identifier"
             | "variable_pattern"

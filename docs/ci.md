@@ -9,7 +9,7 @@ Add Dart Decimate to CI so every PR gets the same repo health check:
     runtime: node@latest
     install: false
 - name: Dart Decimate
-  run: pnpm dlx dart-decimate@0.0.84 --strict
+  run: pnpm dlx dart-decimate@0.0.85 --strict
 ```
 
 That runs every enabled check, uses the default zero duplication threshold, and
@@ -18,7 +18,7 @@ fails for warnings as well as errors.
 For PR-only regression checks, use:
 
 ```bash
-pnpm dlx dart-decimate@0.0.84 audit . --base origin/main --format json --summary --gate new-only
+pnpm dlx dart-decimate@0.0.85 audit . --base origin/main --format json --summary --gate new-only
 ```
 
 `--gate new-only` limits the finding gate to issues introduced by the change.
@@ -33,7 +33,7 @@ You can also put the full check in a git hook:
 mkdir -p .git/hooks
 cat > .git/hooks/pre-commit <<'SH'
 #!/usr/bin/env sh
-pnpm dlx dart-decimate@0.0.84 --strict
+pnpm dlx dart-decimate@0.0.85 --strict
 SH
 chmod +x .git/hooks/pre-commit
 ```

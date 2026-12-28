@@ -966,9 +966,9 @@
   "main": 1
  },
  {
-  "case": "stated limit: list built by a cascade on creation",
+  "case": "list built by a cascade on creation",
   "source": "Future<ProcessResult> run(String v) {\n  final args = ['log']..add(v);\n  return Process.run('git', args);\n}\n",
-  "flagged": false,
+  "flagged": true,
   "category": "process-execution",
   "main": 0
  },
