@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 
-test("local npx test initializes MCP cold then checks CLI with one disposable npm cache", () => {
+test("local npx test initializes MCP cold then checks CLI with one disposable npm cache", { timeout: 60_000 }, () => {
   const testDir = mkdtempSync(join(tmpdir(), "dart-decimate-cache-test-"));
   const binDir = join(testDir, "bin");
   const recordPath = join(testDir, "cache-path.txt");
