@@ -754,9 +754,11 @@ fn callable_parameter_resolution(
 }
 
 fn is_untyped_parameter(parameter: Node<'_>, source: &str) -> bool {
-    parameter
-        .utf8_text(source.as_bytes())
-        .is_ok_and(is_simple_identifier)
+    parameter.utf8_text(source.as_bytes()).is_ok_and(|text| {
+        let mut words = text.split_whitespace().rev();
+        words.next().is_some_and(is_simple_identifier)
+            && words.all(|word| matches!(word, "final" | "var"))
+    })
 }
 
 fn class_member_resolution(

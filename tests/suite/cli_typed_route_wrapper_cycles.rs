@@ -75,6 +75,18 @@ const CASES: &[(&str, &str, &str, usize)] = &[
         0,
     ),
     (
+        "LayoutBuilder(builder: (final context, final constraints) => Tile(onPressed: () => const DetailRoute().go(context)))",
+        NAVIGATION_UTILS,
+        "import 'navigation_utils.dart';",
+        0,
+    ),
+    (
+        "LayoutBuilder(builder: (Object context, constraints) => Tile(onPressed: () => const DetailRoute().go(context)))",
+        NAVIGATION_UTILS,
+        "import 'navigation_utils.dart';",
+        1,
+    ),
+    (
         "print(registryLabel)",
         NAVIGATION_UTILS,
         "import 'navigation_utils.dart';",
