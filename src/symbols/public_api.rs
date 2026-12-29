@@ -27,6 +27,7 @@ impl PublicApi {
         project: &ScannedProject,
         index: &SymbolIndex,
         exported: &[PublicExportedDeclaration],
+        in_application: impl Fn(&Path) -> bool,
     ) -> Self {
         Self {
             exported: exported
@@ -37,7 +38,7 @@ impl PublicApi {
                 })
                 .collect(),
             inherited: BTreeSet::new(),
-            handed_out: handed_out(project, index, exported),
+            handed_out: handed_out(project, index, exported, in_application),
         }
     }
 
@@ -90,6 +91,7 @@ fn handed_out(
     project: &ScannedProject,
     index: &SymbolIndex,
     exported: &[PublicExportedDeclaration],
+    in_application: impl Fn(&Path) -> bool,
 ) -> BTreeMap<ClassKey, DeclarationKind> {
     if exported.is_empty() {
         return BTreeMap::new();
@@ -123,7 +125,7 @@ fn handed_out(
     let mut seen = HashSet::new();
     let mut found = BTreeMap::new();
     while let Some(span) = pending.pop() {
-        if !seen.insert(span) {
+        if !seen.insert(span) || in_application(span.path) {
             continue;
         }
         for reference in references_in(&references, span) {
@@ -132,6 +134,9 @@ fn handed_out(
                 .into_iter()
                 .flatten()
             {
+                if in_application(&target.path) {
+                    continue;
+                }
                 let declaration = &target.declaration;
                 found.insert(key(&target.path, &declaration.name), declaration.kind);
                 pending.push(Span {

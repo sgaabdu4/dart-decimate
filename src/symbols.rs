@@ -1107,7 +1107,9 @@ impl PublicMemberContext {
                 |scope| !scope.application && is_public_library_entry(&scope.root, path),
             )
         });
-        let mut public_api = PublicApi::new(project, index, &exported);
+        let mut public_api = PublicApi::new(project, index, &exported, |path| {
+            owning_scope(&packages, path).is_some_and(|scope| scope.application)
+        });
         let interface_skips = interface_skips(project, index, &mut public_api);
         Self {
             root: project.root.clone(),
