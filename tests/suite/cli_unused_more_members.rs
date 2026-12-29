@@ -61,6 +61,15 @@ fn a_constructor_that_nothing_calls_is_reported() -> TestResult {
 }
 
 #[test]
+fn a_constructor_and_a_field_of_one_name_are_both_reported() -> TestResult {
+    expect(&[case(
+        "class Pair {\n  Pair();\n  Pair.left();\n  int left = 1;\n  int get right => 1;\n  set right(int it) {}\n}\n",
+        "print(Pair());",
+        &["Pair.left", "Pair.left", "Pair.right"],
+    )])
+}
+
+#[test]
 fn an_unnamed_constructor_of_a_class_that_is_only_a_type_or_a_namespace_is_reported() -> TestResult
 {
     let class = "class Pair {\n  Pair(this.left);\n  Pair.zero() : left = 0;\n  static int count = 2;\n  final int left;\n}\n";
