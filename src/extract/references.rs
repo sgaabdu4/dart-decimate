@@ -83,38 +83,88 @@ fn collect_dot_shorthand_interpolations(
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Place<'tree> {
+    parent: Option<Node<'tree>>,
+    field: Option<&'tree str>,
+    in_pattern: bool,
+    in_record_pattern: bool,
+}
+
 pub(super) fn extract_identifier_references(
     root: Node<'_>,
     source: &str,
 ) -> Vec<IdentifierReference> {
     let mut references = Vec::new();
-    collect_identifier_references(root, source, &mut references);
-    references
+    let mut cursor = root.walk();
+    let mut open = Vec::<Place<'_>>::new();
+    loop {
+        let node = cursor.node();
+        let place = open.last().map_or_else(Place::default, |children| Place {
+            field: cursor.field_name(),
+            ..*children
+        });
+        if collect_from_node(node, place, source, &mut references) && cursor.goto_first_child() {
+            open.push(place.of_children(node));
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if open.pop().is_none() {
+                return references;
+            }
+            cursor.goto_parent();
+        }
+    }
 }
 
-fn collect_identifier_references(
+impl<'tree> Place<'tree> {
+    fn of_children(self, node: Node<'tree>) -> Self {
+        let kind = node.kind();
+        Self {
+            parent: Some(node),
+            field: None,
+            in_pattern: self.in_pattern || PATTERN_KINDS.contains(&kind),
+            in_record_pattern: match kind {
+                "record_pattern" => true,
+                "object_pattern" => false,
+                _ => self.in_record_pattern,
+            },
+        }
+    }
+}
+
+fn collect_from_node(
     node: Node<'_>,
+    place: Place<'_>,
+    source: &str,
+    references: &mut Vec<IdentifierReference>,
+) -> bool {
+    match node.kind() {
+        "import_or_export" | "part_directive" => return false,
+        "identifier" | "type_identifier" => collect_identifier(node, place, source, references),
+        "string_literal" => collect_string_interpolation_references(node, source, references),
+        _ => {}
+    }
+    true
+}
+
+fn collect_identifier(
+    node: Node<'_>,
+    place: Place<'_>,
     source: &str,
     references: &mut Vec<IdentifierReference>,
 ) {
-    if node.kind() == "string_literal" {
-        collect_string_interpolation_references(node, source, references);
+    let Ok(name) = node.utf8_text(source.as_bytes()) else {
+        return;
+    };
+    if name == "_" || !is_reference_identifier(node, place, source) {
+        return;
     }
-
-    if is_reference_identifier(node, source)
-        && let Ok(name) = node.utf8_text(source.as_bytes())
-    {
-        references.push(IdentifierReference {
-            name: name.to_owned(),
-            qualifier: simple_member_qualifier(node, source),
-            location: node.start_position().into(),
-        });
-    }
-
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_identifier_references(child, source, references);
-    }
+    references.push(IdentifierReference {
+        name: name.to_owned(),
+        qualifier: simple_member_qualifier(node, place, source),
+        location: node.start_position().into(),
+    });
 }
 
 fn collect_string_interpolation_references(
@@ -187,8 +237,8 @@ fn collect_string_segment_interpolation_references(
     }
 }
 
-fn simple_member_qualifier(node: Node<'_>, source: &str) -> Option<String> {
-    let parent = node.parent()?;
+fn simple_member_qualifier(node: Node<'_>, place: Place<'_>, source: &str) -> Option<String> {
+    let parent = place.parent?;
     if parent.kind() == "static_member_shorthand" {
         return Some(DOT_SHORTHAND_QUALIFIER.to_owned());
     }
@@ -218,7 +268,7 @@ fn simple_member_qualifier(node: Node<'_>, source: &str) -> Option<String> {
     if !matches!(
         parent.kind(),
         "member_expression" | "null_aware_member_expression" | "assignable_expression"
-    ) || parent.child_by_field_name("property")? != node
+    ) || place.field != Some("property")
     {
         return None;
     }
@@ -422,34 +472,36 @@ fn location_at(source: &str, byte_offset: usize) -> Location {
     Location { line, column }
 }
 
-fn is_reference_identifier(node: Node<'_>, source: &str) -> bool {
-    if !matches!(node.kind(), "identifier" | "type_identifier") {
-        return false;
-    }
-    if node.utf8_text(source.as_bytes()).ok() == Some("_") {
-        return false;
-    }
-    if has_ancestor_kind(node, &["import_or_export", "part_directive"]) {
-        return false;
-    }
-    let Some(parent) = node.parent() else {
+fn is_reference_identifier(node: Node<'_>, place: Place<'_>, source: &str) -> bool {
+    let Some(parent) = place.parent else {
         return true;
     };
-    if parent.kind() == "variable_pattern" || is_pattern_binding(node, source) {
-        return false;
-    }
-    if is_pattern_field_label(node, source) {
+    if parent.kind() == "variable_pattern"
+        || (place.in_pattern && is_pattern_binding(node, source))
+        || (place.in_record_pattern && is_pattern_field_label(node, source))
+    {
         return false;
     }
     if parent.kind() == "type_alias" && is_type_alias_name(parent, node) {
         return false;
     }
-    if DECLARATION_NAME_OWNER_KINDS.contains(&parent.kind()) && is_child_field(parent, node, "name")
-    {
-        return false;
-    }
-    true
+    !is_declaration_name(place)
 }
+
+fn is_declaration_name(place: Place<'_>) -> bool {
+    place.field == Some("name")
+        && place
+            .parent
+            .is_some_and(|parent| DECLARATION_NAME_OWNER_KINDS.contains(&parent.kind()))
+}
+
+const PATTERN_KINDS: &[&str] = &[
+    "constant_pattern",
+    "list_pattern",
+    "map_pattern",
+    "object_pattern",
+    "record_pattern",
+];
 
 const DECLARATION_NAME_OWNER_KINDS: &[&str] = &[
     "class_declaration",
@@ -476,24 +528,6 @@ const DECLARATION_NAME_OWNER_KINDS: &[&str] = &[
     "type_alias",
 ];
 
-fn has_ancestor_kind(node: Node<'_>, kinds: &[&str]) -> bool {
-    let mut parent = node.parent();
-    while let Some(ancestor) = parent {
-        if kinds.contains(&ancestor.kind()) {
-            return true;
-        }
-        parent = ancestor.parent();
-    }
-    false
-}
-
-fn is_child_field(parent: Node<'_>, child: Node<'_>, field_name: &str) -> bool {
-    let mut cursor = parent.walk();
-    parent
-        .children_by_field_name(field_name, &mut cursor)
-        .any(|field| same_node(field, child))
-}
-
 fn is_type_alias_name(parent: Node<'_>, child: Node<'_>) -> bool {
     let mut cursor = parent.walk();
     parent
@@ -503,35 +537,12 @@ fn is_type_alias_name(parent: Node<'_>, child: Node<'_>) -> bool {
 }
 
 fn is_pattern_field_label(node: Node<'_>, source: &str) -> bool {
-    let mut ancestor = node.parent();
-    while let Some(pattern) = ancestor {
-        match pattern.kind() {
-            "record_pattern" => break,
-            "object_pattern" => return false,
-            _ => ancestor = pattern.parent(),
-        }
-    }
-    if ancestor.is_none() {
-        return false;
-    }
     source
         .get(node.end_byte()..)
         .is_some_and(|suffix| suffix.trim_start().starts_with(':'))
 }
 
 fn is_pattern_binding(node: Node<'_>, source: &str) -> bool {
-    if !has_ancestor_kind(
-        node,
-        &[
-            "constant_pattern",
-            "list_pattern",
-            "map_pattern",
-            "object_pattern",
-            "record_pattern",
-        ],
-    ) {
-        return false;
-    }
     let Some(prefix) = source.get(..node.start_byte()) else {
         return false;
     };
