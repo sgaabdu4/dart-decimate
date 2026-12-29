@@ -104,3 +104,18 @@ void boot(String value, String arg, String _unused) {
 
     Ok(())
 }
+
+#[test]
+fn annotations_of_directives_reference_what_they_name() -> Result<(), Box<dyn std::error::Error>> {
+    let file = extract_dart_source(
+        "lib/main.dart",
+        "@Marker.on('use $kName')\nimport 'a.dart' show Shown;\n@Marker('use $kPart')\npart 'b.dart';\n",
+    )?;
+    let names = file
+        .references
+        .iter()
+        .map(|reference| reference.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Marker", "on", "kName", "Marker", "kPart"]);
+    Ok(())
+}
