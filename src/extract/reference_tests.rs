@@ -119,3 +119,71 @@ fn annotations_of_directives_reference_what_they_name() -> Result<(), Box<dyn st
     assert_eq!(names, ["Marker", "on", "kName", "Marker", "kPart"]);
     Ok(())
 }
+
+#[test]
+fn a_call_of_new_runs_the_unnamed_constructor() -> Result<(), ExtractError> {
+    for call in [
+        "Pair.new()",
+        "Pair<int>.new()",
+        "p.Pair.new()",
+        "p.Pair<int>.new()",
+        "new Pair.new()",
+        "const Pair.new()",
+        "const p.Pair<int>.new()",
+        "Pair /* a */ . /* b */ new()",
+    ] {
+        let uses = uses_of(call)?;
+        assert!(uses.constructed.contains("Pair"), "{call}");
+        assert!(!uses.constructed.contains("p"), "{call}");
+    }
+    for call in ["Pair<int>.of()", "const Pair<int>.of()", "new p.Pair.of()"] {
+        assert!(!uses_of(call)?.constructed.contains("Pair"), "{call}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_without_a_type_is_noted_wherever_it_stands() -> Result<(), ExtractError> {
+    for body in [
+        "[if (b) .new()]",
+        "[if (b) A.of() else .new()]",
+        "[for (var i in l) .new()]",
+        "g(/* a */ .new())",
+        "a ??.new()",
+        "a + .new()",
+        ". new()",
+    ] {
+        assert!(uses_of(body)?.constructed.contains("new"), "{body}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_null_aware_index_in_a_cascade_is_noted() -> Result<(), ExtractError> {
+    for (body, read, write) in [
+        ("a..b?[0]", true, false),
+        ("a..b?[0] = 1", true, true),
+        ("a..b?[0] += 1", true, true),
+        ("a..b()?[0] = 1", true, true),
+        ("a..b?.c?[0] = 1", true, true),
+    ] {
+        let operators = uses_of(body)?.operators;
+        assert_eq!(operators.contains_key("[]"), read, "{body}");
+        assert_eq!(operators.contains_key("[]="), write, "{body}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_call_of_the_constructor_underscore_is_noted_behind_a_comment() -> Result<(), ExtractError> {
+    for body in ["A._()", "A./* a */_()", "A. // a\n _()", "A.\n_"] {
+        assert!(uses_of(body)?.constructed.contains("_"), "{body}");
+    }
+    assert!(!uses_of("l.map((_) => 1)")?.constructed.contains("_"));
+    Ok(())
+}
+
+fn uses_of(expression: &str) -> Result<super::MemberUses, ExtractError> {
+    let source = format!("void main() {{\n  final it = {expression};\n}}\n");
+    Ok(extract_dart_source("lib/main.dart", &source)?.uses)
+}
