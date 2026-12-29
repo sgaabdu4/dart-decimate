@@ -50,6 +50,7 @@ fn resolves_package_imports_using_ancestor_package_config_from_member_root()
         references: Vec::new(),
         signature_references: Vec::new(),
         class_supertypes: Vec::new(),
+        uses: crate::extract::MemberUses::default(),
         routes: Vec::new(),
     };
 
@@ -192,6 +193,7 @@ fn dart_file(path: PathBuf, import_uri: &str) -> DartFile {
         references: Vec::new(),
         signature_references: Vec::new(),
         class_supertypes: Vec::new(),
+        uses: crate::extract::MemberUses::default(),
         routes: Vec::new(),
     }
 }
@@ -209,6 +211,7 @@ fn empty_dart_file(path: PathBuf) -> DartFile {
         references: Vec::new(),
         signature_references: Vec::new(),
         class_supertypes: Vec::new(),
+        uses: crate::extract::MemberUses::default(),
         routes: Vec::new(),
     }
 }

@@ -13,6 +13,7 @@ pub(crate) use test_support::track_parse_count;
 pub(crate) struct ParsedDart<'source> {
     tree: Tree,
     source: Cow<'source, str>,
+    rebuilt: bool,
 }
 
 impl ParsedDart<'_> {
@@ -22,6 +23,10 @@ impl ParsedDart<'_> {
 
     pub(crate) fn source(&self) -> &str {
         &self.source
+    }
+
+    pub(crate) const fn is_rebuilt(&self) -> bool {
+        self.rebuilt
     }
 }
 
@@ -65,12 +70,14 @@ pub(crate) fn parse_dart_source_strict<'source>(
                 return Ok(ParsedDart {
                     tree,
                     source: Cow::Owned(normalized),
+                    rebuilt: false,
                 });
             }
         }
         return Ok(ParsedDart {
             tree: original,
             source: Cow::Borrowed(source),
+            rebuilt: false,
         });
     }
 
@@ -80,6 +87,7 @@ pub(crate) fn parse_dart_source_strict<'source>(
             return Ok(ParsedDart {
                 tree,
                 source: Cow::Owned(normalized),
+                rebuilt: true,
             });
         }
     }
@@ -103,12 +111,14 @@ pub(crate) fn parse_dart_source_lossy<'source>(
                 return Ok(ParsedDart {
                     tree,
                     source: Cow::Owned(normalized),
+                    rebuilt: false,
                 });
             }
         }
         return Ok(ParsedDart {
             tree: original,
             source: Cow::Borrowed(source),
+            rebuilt: false,
         });
     }
 
@@ -118,6 +128,7 @@ pub(crate) fn parse_dart_source_lossy<'source>(
             return Ok(ParsedDart {
                 tree,
                 source: Cow::Owned(normalized),
+                rebuilt: true,
             });
         }
     }
@@ -125,6 +136,7 @@ pub(crate) fn parse_dart_source_lossy<'source>(
     Ok(ParsedDart {
         tree: original,
         source: Cow::Borrowed(source),
+        rebuilt: false,
     })
 }
 

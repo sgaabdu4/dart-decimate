@@ -12,9 +12,11 @@ mod references;
 mod routes;
 mod signatures;
 mod strings;
+mod uses;
 use directives::{
     extract_directive, extract_library_name, extract_part_directive, extract_part_of_directive,
 };
+pub(crate) use members::is_unnamed_extension;
 pub(crate) use members::{declaring_parameters, primary_constructor};
 use members::{push_class_like_members, push_type_alias_target};
 use primary_constructors::{
@@ -27,6 +29,7 @@ use routes::extract_route_declarations;
 pub use signatures::SignatureReference;
 use signatures::extract_signature_references;
 use strings::unquote_dart_string;
+pub(crate) use uses::{MemberUses, names_a_type};
 
 pub(crate) fn declared_return_type(signature: Node<'_>, source: &str) -> Option<String> {
     let name = signature.child_by_field_name("name")?;
@@ -100,6 +103,8 @@ pub struct DartFile {
     pub signature_references: Vec<SignatureReference>,
     /// Typed `GoRouter` route declarations found in metadata.
     pub routes: Vec<DartRouteDeclaration>,
+    #[serde(skip)]
+    pub(crate) uses: MemberUses,
 }
 
 pub(crate) fn has_top_level_function(file: &DartFile, name: &str) -> bool {
@@ -258,8 +263,23 @@ pub struct MemberDeclaration {
     /// Whether the member has an implementation: false only for an abstract method, getter or setter.
     #[serde(default, skip_serializing)]
     pub has_body: bool,
+    /// How a constructor makes its object, when the member is a constructor.
+    #[serde(default, skip_serializing)]
+    pub constructor: Option<ConstructorForm>,
     /// Location of the member declaration node.
     pub location: Location,
+}
+
+/// How a constructor makes its object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConstructorForm {
+    /// Initializes a new object itself.
+    Generative,
+    /// Any constructor beside the primary constructor of a declaration header.
+    Secondary,
+    /// A `factory` constructor.
+    Factory,
 }
 
 /// A syntactic identifier or type identifier use, including non-raw string interpolation.
@@ -370,14 +390,26 @@ pub fn extract_dart_source(path: impl AsRef<Path>, source: &str) -> Result<DartF
     let parse_source = parsed.source();
 
     let mut file = extract_declarations(path, root, parse_source);
-    let mut references = extract_identifier_references(root, parse_source);
-    references.extend(extract_dot_shorthand_references(source));
-    references.extend(extract_primary_constructor_identifier_references(source));
+    if parsed.is_rebuilt() {
+        for member in &mut file.members {
+            member.contract |= member.kind == MemberKind::Constructor;
+        }
+    }
+    let (mut references, mut uses) = extract_identifier_references(root, parse_source);
+    let dot_shorthands = extract_dot_shorthand_references(source);
+    uses.record_dot_shorthands(&dot_shorthands);
+    references.extend(dot_shorthands);
+    let header_references = extract_primary_constructor_identifier_references(source);
+    for reference in &header_references {
+        uses.construct(&reference.name);
+    }
+    references.extend(header_references);
     sort_identifier_references(&mut references);
     let mut signature_references = extract_signature_references(root, parse_source);
     signature_references.extend(extract_primary_constructor_signature_references(source));
     sort_signature_references(&mut signature_references);
     file.references = references;
+    file.uses = uses;
     file.signature_references = signature_references;
     file.routes = extract_route_declarations(root, parse_source);
 
@@ -470,6 +502,7 @@ fn extract_declarations(path: PathBuf, root: Node<'_>, parse_source: &str) -> Da
         references: Vec::new(),
         signature_references: Vec::new(),
         routes: Vec::new(),
+        uses: MemberUses::default(),
     }
 }
 

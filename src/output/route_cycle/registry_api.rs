@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::extract::is_unnamed_extension;
 use crate::{
     DartCombinator, DartCombinatorKind, DartFile, DeclarationKind, DependencyKind,
     DependencyVisibility, MemberDeclaration, MemberKind, ResolvedDependency,
@@ -186,6 +187,7 @@ fn is_non_route_registry_api_member(
 ) -> bool {
     !member.name.starts_with('_')
         && !member.owner.starts_with('_')
+        && !is_unnamed_extension(&member.owner)
         && member.kind != MemberKind::Constructor
         && !is_route_registry_navigation_member(member, navigation_member_owners)
         && !is_route_registry_infrastructure_declaration(&member.owner)

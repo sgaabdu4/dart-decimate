@@ -187,6 +187,7 @@ impl Fixture {
             references: vec![],
             signature_references: vec![],
             class_supertypes: vec![],
+            uses: crate::extract::MemberUses::default(),
             routes: vec![],
         }
     }
@@ -204,6 +205,7 @@ impl Fixture {
             references: vec![],
             signature_references: vec![],
             class_supertypes: vec![],
+            uses: crate::extract::MemberUses::default(),
             routes: vec![],
         }
     }

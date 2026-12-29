@@ -1,9 +1,9 @@
 use tree_sitter::Node;
 
 use super::{
-    ClassSupertypes, MemberDeclaration, MemberKind, collect_direct_identifier_children,
-    collect_named_fields, declared_return_type, field_text, find_first_named_descendant,
-    find_first_named_descendant_in, first_identifier_text,
+    ClassSupertypes, ConstructorForm, MemberDeclaration, MemberKind,
+    collect_direct_identifier_children, collect_named_fields, declared_return_type, field_text,
+    find_first_named_descendant, find_first_named_descendant_in, first_identifier_text,
 };
 
 pub(super) fn push_class_like_members(
@@ -28,6 +28,13 @@ pub(super) fn push_class_like_members(
     let body = node.child_by_field_name("body");
     if let Some(body) = body {
         collect_class_like_members(members, &owner, body, source);
+    }
+    if node.kind() == "extension_type_declaration" || primary_constructor(node).is_some() {
+        for member in &mut members[start..] {
+            if member.constructor.is_some() {
+                member.constructor = Some(ConstructorForm::Secondary);
+            }
+        }
     }
     let header_end = body.map_or_else(|| node.end_byte(), |body| body.start_byte());
     let header = header_without_parameters(node, header_end, source);
@@ -131,6 +138,7 @@ fn push_declaring_parameters(
             return_type: None,
             contract: member_is_annotated(declaring.parameter, source),
             has_body: true,
+            constructor: None,
             location: declaring.name.start_position().into(),
         });
     }
@@ -272,6 +280,23 @@ fn declaration_owner_name(node: Node<'_>, source: &str) -> Option<String> {
     node.child_by_field_name("name")
         .and_then(|child| first_identifier_text(child, source))
         .or_else(|| field_text(node, "name", source))
+        .or_else(|| unnamed_extension_owner(node, source))
+}
+
+const UNNAMED_EXTENSION_PREFIX: &str = "extension on ";
+
+fn unnamed_extension_owner(node: Node<'_>, source: &str) -> Option<String> {
+    let on = node
+        .child_by_field_name("class")
+        .filter(|_| node.kind() == "extension_declaration")?
+        .utf8_text(source.as_bytes())
+        .ok()?;
+    let on = on.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(format!("{UNNAMED_EXTENSION_PREFIX}{on}"))
+}
+
+pub(crate) fn is_unnamed_extension(owner: &str) -> bool {
+    owner.starts_with(UNNAMED_EXTENSION_PREFIX)
 }
 
 fn collect_class_like_members(
@@ -332,6 +357,7 @@ fn push_bodyless_member(
         return_type: None,
         contract: false,
         has_body: true,
+        constructor: None,
         location: node.start_position().into(),
     }));
 }
@@ -379,7 +405,7 @@ fn push_signature_member(
     };
     let name = match kind {
         MemberKind::Constructor => constructor_signature_name(signature, owner, source),
-        MemberKind::Operator => field_text(signature, "operator", source),
+        MemberKind::Operator => operator_name(signature, source),
         _ => field_text(signature, "name", source)
             .map(|name| member_name_without_owner(&name, owner)),
     };
@@ -394,8 +420,34 @@ fn push_signature_member(
             return_type,
             contract: false,
             has_body,
+            constructor: (kind == MemberKind::Constructor).then(|| constructor_form(signature)),
             location: node.start_position().into(),
         });
+    }
+}
+
+pub(super) fn operator_name(signature: Node<'_>, source: &str) -> Option<String> {
+    let name = field_text(signature, "operator", source)?;
+    let takes_nothing = signature
+        .child_by_field_name("parameters")
+        .is_some_and(|parameters| {
+            let mut cursor = parameters.walk();
+            !parameters
+                .named_children(&mut cursor)
+                .any(|child| child.kind() == "formal_parameter")
+        });
+    Some(if name == "-" && takes_nothing {
+        "unary-".to_owned()
+    } else {
+        name
+    })
+}
+
+fn constructor_form(signature: Node<'_>) -> ConstructorForm {
+    if signature.kind().contains("factory") {
+        ConstructorForm::Factory
+    } else {
+        ConstructorForm::Generative
     }
 }
 
@@ -444,6 +496,7 @@ fn push_member(
             return_type: None,
             contract: false,
             has_body: true,
+            constructor: None,
             location: node.start_position().into(),
         });
     }

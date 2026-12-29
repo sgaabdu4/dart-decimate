@@ -565,6 +565,7 @@ fn preserves_import_and_export_visibility_metadata_on_edges()
         references: vec![],
         signature_references: vec![],
         class_supertypes: vec![],
+        uses: crate::extract::MemberUses::default(),
         routes: vec![],
     };
     let service = fixture.file("lib/src/service.dart", vec![], vec![]);
@@ -737,6 +738,7 @@ fn resolves_package_imports_to_path_dependencies() -> Result<(), Box<dyn std::er
         references: vec![],
         signature_references: vec![],
         class_supertypes: vec![],
+        uses: crate::extract::MemberUses::default(),
         routes: vec![],
     };
 
@@ -959,6 +961,7 @@ impl Fixture {
             references: vec![],
             signature_references: vec![],
             class_supertypes: vec![],
+            uses: crate::extract::MemberUses::default(),
             routes: vec![],
         }
     }
