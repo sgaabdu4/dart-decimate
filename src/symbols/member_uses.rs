@@ -74,7 +74,7 @@ impl<'a> ReachableMemberUses<'a> {
             .copied()
             .unwrap_or(0);
         let through_tween = if TWEEN_OPERATORS.contains(&symbol) {
-            counts.reference_count("Tween")
+            counts.reference_count("Tween") + usize::from(self.constructed.contains("new"))
         } else {
             0
         };

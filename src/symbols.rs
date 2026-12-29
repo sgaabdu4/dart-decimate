@@ -594,6 +594,7 @@ struct PublicMemberContext {
     entry_points: BTreeSet<PathBuf>,
     packages: Vec<PackageScope>,
     public_classes: BTreeSet<(PathBuf, String)>,
+    classes_behind_exports: BTreeSet<ClassKey>,
     interface_skips: InterfaceSkips,
 }
 
@@ -943,7 +944,41 @@ fn checkable_classes(index: &SymbolIndex) -> BTreeSet<ClassKey> {
         .collect()
 }
 
-fn interface_skips(project: &ScannedProject, index: &SymbolIndex) -> InterfaceSkips {
+fn classes_behind_exports(
+    classes: &BTreeMap<ClassKey, HierarchyClass>,
+    public_classes: &BTreeSet<(PathBuf, String)>,
+) -> BTreeSet<ClassKey> {
+    let mut behind = BTreeSet::new();
+    let mut pending = public_classes
+        .iter()
+        .map(|(path, name)| ClassKey {
+            path: path.clone(),
+            name: name.clone(),
+        })
+        .collect::<Vec<_>>();
+    while let Some(class) = pending.pop() {
+        let Some(links) = classes.get(&class) else {
+            continue;
+        };
+        for supertype in links
+            .extended
+            .iter()
+            .chain(&links.mixed)
+            .chain(&links.implemented)
+        {
+            if behind.insert(supertype.clone()) {
+                pending.push(supertype.clone());
+            }
+        }
+    }
+    behind
+}
+
+fn interface_skips(
+    project: &ScannedProject,
+    index: &SymbolIndex,
+    public_classes: &BTreeSet<(PathBuf, String)>,
+) -> (InterfaceSkips, BTreeSet<ClassKey>) {
     let Hierarchy {
         classes,
         member_names,
@@ -1033,7 +1068,7 @@ fn interface_skips(project: &ScannedProject, index: &SymbolIndex) -> InterfaceSk
         }
     }
     skips.missing_imports = reachable_missing_files(project, &unread_libraries);
-    skips
+    (skips, classes_behind_exports(&classes, public_classes))
 }
 
 fn inherited(
@@ -1101,9 +1136,12 @@ impl PublicMemberContext {
         .into_iter()
         .map(|exported| (exported.path, exported.declaration.name))
         .collect();
+        let (interface_skips, classes_behind_exports) =
+            interface_skips(project, index, &public_classes);
         Self {
             root: project.root.clone(),
-            interface_skips: interface_skips(project, index),
+            interface_skips,
+            classes_behind_exports,
             packages,
             public_classes,
             generated_part_libraries: project
@@ -1161,6 +1199,10 @@ impl PublicMemberContext {
     fn is_internal(&self, indexed: &IndexedMember) -> bool {
         !self.is_runtime_entry(&self.root, &indexed.path)
             && !self.exports_class(&indexed.path, &indexed.member.owner)
+            && !self.classes_behind_exports.contains(&ClassKey {
+                path: indexed.path.clone(),
+                name: indexed.member.owner.clone(),
+            })
     }
 
     fn is_open(&self, index: &SymbolIndex, indexed: &IndexedMember) -> bool {
