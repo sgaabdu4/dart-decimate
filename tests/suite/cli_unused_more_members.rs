@@ -462,6 +462,49 @@ fn members_that_patterns_records_and_text_read_are_kept() -> TestResult {
 }
 
 #[test]
+fn members_that_an_exported_subtype_or_alias_passes_on_are_kept() -> TestResult {
+    let fixture = tempfile::tempdir()?;
+    write(&fixture, "pubspec.yaml", "name: kit\nversion: 1.0.0\n")?;
+    write(
+        &fixture,
+        "lib/kit.dart",
+        "import 'src/items.dart';\nclass Point extends PointBase {\n  Point(super.x);\n}\nextension type Id(int it) implements IdBase {}\ntypedef Named = Hidden;\nvoid go() => Alone().used();\n",
+    )?;
+    write(
+        &fixture,
+        "lib/src/items.dart",
+        "abstract class Root {\n  Root operator %(Root it) => it;\n}\nabstract class PointBase extends Root {\n  PointBase(this.x);\n  final int x;\n  PointBase operator +(PointBase it) => this;\n  int norm() => x;\n}\nextension type IdBase(int it) {\n  int get next => 1;\n}\nclass Hidden {\n  Hidden();\n  Hidden.other();\n}\nclass Alone {\n  void used() => Hidden();\n  Alone operator ^(Alone it) => it;\n}\n",
+    )?;
+    assert_eq!(unused_members(&strict_check(&fixture)?), ["Alone.^"]);
+    Ok(())
+}
+
+#[test]
+fn an_operator_that_a_tween_without_its_name_calls_is_kept() -> TestResult {
+    expect(&[case(
+        "class Vec {\n  Vec operator *(double it) => this;\n}\nclass Builder<T> {\n  Builder({this.tween});\n  Object? tween;\n}\n",
+        "print(Builder<Vec>(tween: .new(begin: Vec())).tween);",
+        &[],
+    )])
+}
+
+#[test]
+fn an_extension_behind_an_import_prefix_is_no_unused_export() -> TestResult {
+    let fixture = app(
+        "class Vec {}\nextension Sums on Vec {\n  int operator %(int it) => it;\n}\nextension Sizes on Vec {\n  int get size => 1;\n}\n",
+        "",
+    )?;
+    write(
+        &fixture,
+        "lib/main.dart",
+        "import 'src/items.dart' as p;\nvoid main() {\n  print(p.Vec() % 1);\n  print(p.Vec().size);\n}\n",
+    )?;
+    let json = strict_check(&fixture)?;
+    assert_eq!(json["findings"], serde_json::json!([]));
+    Ok(())
+}
+
+#[test]
 fn new_findings_keep_the_rule_the_text_and_the_suppression() -> TestResult {
     let items = "class Vec {\n  Vec();\n  Vec.spare();\n  // dart-decimate-ignore-next-line unused-class-member\n  Vec.old();\n  Vec operator %(Vec it) => it;\n}\nextension on Vec {\n  int get size => 1;\n}\n";
     let json = strict_check(&app(items, "Vec();")?)?;
