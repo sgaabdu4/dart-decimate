@@ -335,6 +335,7 @@ fn unused_members(
             member.path.clone(),
             member.owner.clone(),
             member.name.clone(),
+            member.kind == MemberKind::Constructor,
         ))
     });
 
