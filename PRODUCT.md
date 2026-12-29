@@ -82,6 +82,9 @@ capture of coverage remains future work; coverage comes from local files.
 - `unused-class-member` skips the whole class when a supertype cannot be read,
   and counts it in `outside_types_unread`. The verdict and exit code do not
   change. `dart-decimate explain unused-class-member` has the full rule.
+- Members and operators are matched by name or symbol, not by receiver type. A
+  common name such as `empty` or a common operator such as `+` hides an unused
+  one.
 - `package-cycle` counts only `dependencies` entries that a `lib/` import backs.
 - `unrendered-widget` ignores type-only references, generated, test and dead
   files, unrelated classes with the same name, and explicit package exports.
