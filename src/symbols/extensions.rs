@@ -148,7 +148,6 @@ fn extension_visible_from(
         .is_some_and(|imports| {
             imports.iter().any(|dependency| {
                 entry_paths.contains(&dependency.to_path)
-                    && dependency.visibility.prefix.is_none()
                     && dependency.visibility.combinators.iter().all(|combinator| {
                         match combinator.kind {
                             DartCombinatorKind::Show => {
