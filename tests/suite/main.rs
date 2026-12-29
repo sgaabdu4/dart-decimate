@@ -71,6 +71,7 @@ mod cli_suppressions;
 mod cli_typed_route_wrapper_cycles;
 mod cli_unrendered_widget;
 mod cli_unsupported;
+mod cli_unused_more_members;
 mod cli_unused_public_members;
 mod cli_unused_type;
 mod cli_unused_widget_param;
