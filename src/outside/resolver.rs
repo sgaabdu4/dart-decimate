@@ -191,6 +191,7 @@ fn declared_names(file: &DartFile, owner: &str) -> BTreeSet<String> {
                         | MemberKind::Getter
                         | MemberKind::Setter
                         | MemberKind::Method
+                        | MemberKind::Operator
                 )
         })
         .map(|member| member.name.clone())

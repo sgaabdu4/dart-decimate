@@ -242,6 +242,7 @@ void main() {
             "Animal.spareKind",
             "Badge.spareHint",
             "Client._spareToken",
+            "Level.spareRank",
             "Named.spareName",
             "Point.spareZ"
         ]

@@ -489,8 +489,9 @@ fn new_findings_keep_the_rule_the_text_and_the_suppression() -> TestResult {
             .all(|finding| finding["safe_to_delete"] == false)
     );
     assert_eq!(
-        findings[2]["actions"][0]["args"],
+        findings[2]["actions"][0]["argv"],
         serde_json::json!([
+            "dart-decimate",
             "inspect",
             "--format",
             "json",

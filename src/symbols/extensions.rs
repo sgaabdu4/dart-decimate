@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use crate::{DartCombinatorKind, DeclarationKind, DependencyKind, ScannedProject};
+use crate::graph::normalize_against;
+use crate::{
+    DartCombinatorKind, DeclarationKind, DependencyKind, MemberDeclaration, MemberKind,
+    ScannedProject,
+};
 
 use super::{IndexedDeclaration, IndexedMember, IndexedReference, PublicExportedDeclaration};
 
@@ -24,13 +28,14 @@ pub(super) fn extend_implicit_extension_references(
             .or_default()
             .push(dependency);
     }
-    let mut member_names = BTreeMap::<(&PathBuf, &String), Vec<&String>>::new();
+    let mut extension_members = BTreeMap::<(&PathBuf, &String), Vec<&MemberDeclaration>>::new();
     for member in members {
-        member_names
+        extension_members
             .entry((&member.path, &member.member.owner))
             .or_default()
-            .push(&member.member.name);
+            .push(&member.member);
     }
+    let operator_references = operator_references(project);
     for declaration in declarations
         .iter()
         .filter(|declaration| declaration.declaration.kind == DeclarationKind::Extension)
@@ -44,12 +49,26 @@ pub(super) fn extend_implicit_extension_references(
             .map(|exported| exported.entry_path.clone())
             .chain(std::iter::once(declaration.path.clone()))
             .collect::<BTreeSet<_>>();
-        let implicit_references = member_names
+        let implicit_references = extension_members
             .get(&(&declaration.path, &declaration.declaration.name))
             .into_iter()
             .flatten()
-            .filter_map(|name| references_by_name.get(*name))
-            .flatten()
+            .flat_map(|member| match (member.kind, member.name.as_str()) {
+                (MemberKind::Operator, symbol) => operator_references
+                    .get(symbol)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(reference, count)| {
+                        reference.path != declaration.path
+                            || *count > uses_in_own_body(project, declaration, member)
+                    })
+                    .map(|(reference, _)| reference.clone())
+                    .collect(),
+                (MemberKind::Method, "call") => vec![IndexedReference {
+                    path: declaration.path.clone(),
+                }],
+                (_, name) => references_by_name.get(name).cloned().unwrap_or_default(),
+            })
             .filter(|reference| {
                 extension_visible_from(
                     reference,
@@ -59,7 +78,6 @@ pub(super) fn extend_implicit_extension_references(
                     &imports_by_source,
                 )
             })
-            .cloned()
             .collect::<Vec<_>>();
         if implicit_references.is_empty() {
             continue;
@@ -70,6 +88,42 @@ pub(super) fn extend_implicit_extension_references(
             .or_default()
             .extend(implicit_references);
     }
+}
+
+fn operator_references(
+    project: &ScannedProject,
+) -> BTreeMap<&'static str, Vec<(IndexedReference, usize)>> {
+    let mut references = BTreeMap::<_, Vec<_>>::new();
+    for file in &project.files {
+        if file.uses.operators.is_empty() {
+            continue;
+        }
+        let reference = IndexedReference {
+            path: normalize_against(&project.root, &file.path),
+        };
+        for (symbol, count) in &file.uses.operators {
+            references
+                .entry(*symbol)
+                .or_default()
+                .push((reference.clone(), *count));
+        }
+    }
+    references
+}
+
+fn uses_in_own_body(
+    project: &ScannedProject,
+    declaration: &IndexedDeclaration,
+    member: &MemberDeclaration,
+) -> usize {
+    project
+        .files
+        .iter()
+        .filter(|file| normalize_against(&project.root, &file.path) == declaration.path)
+        .flat_map(|file| &file.uses.operators_in_own_body)
+        .filter(|(location, _)| *location == member.location)
+        .map(|(_, count)| count)
+        .sum()
 }
 
 fn extension_visible_from(
