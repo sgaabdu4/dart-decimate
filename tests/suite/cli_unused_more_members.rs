@@ -481,7 +481,10 @@ fn members_that_an_exported_subtype_or_alias_passes_on_are_kept() -> TestResult 
         "lib/src/items.dart",
         "abstract class Root {\n  Root operator %(Root it) => it;\n}\nabstract class PointBase extends Root {\n  PointBase(this.x);\n  final int x;\n  PointBase operator +(PointBase it) => this;\n  int norm() => x;\n}\nextension type IdBase(int it) {\n  int get next => 1;\n}\nclass Hidden {\n  Hidden();\n  Hidden.other();\n}\nclass Alone {\n  void used() => Hidden();\n  Alone operator ^(Alone it) => it;\n}\n",
     )?;
-    assert_eq!(unused_members(&strict_check(&fixture)?), ["Alone.^"]);
+    assert_eq!(
+        unused_members(&strict_check(&fixture)?),
+        ["Alone.used", "Alone.^"]
+    );
     Ok(())
 }
 
@@ -526,6 +529,36 @@ fn members_of_a_type_that_the_exported_api_hands_out_are_kept() -> TestResult {
         }
         assert_eq!(unused, expected, "{api}");
     }
+    Ok(())
+}
+
+#[test]
+fn an_app_is_no_part_of_the_api_of_a_package_beside_it() -> TestResult {
+    let fixture = app(
+        "enum Tone {\n  low;\n  int get level => 1;\n}\n",
+        "print(Tone.low);",
+    )?;
+    write(
+        &fixture,
+        "packages/kit/pubspec.yaml",
+        "name: kit\nversion: 1.0.0\n",
+    )?;
+    write(
+        &fixture,
+        "packages/kit/lib/kit.dart",
+        "import 'src/tone.dart';\nTone make() => Tone.high;\n",
+    )?;
+    write(
+        &fixture,
+        "packages/kit/lib/src/tone.dart",
+        "enum Tone {\n  high;\n  int get pitch => 1;\n}\n",
+    )?;
+    write(
+        &fixture,
+        "pubspec.yaml",
+        "name: app\npublish_to: none\ndependencies:\n  kit:\n    path: packages/kit\n",
+    )?;
+    assert_eq!(unused_members(&strict_check(&fixture)?), ["Tone.level"]);
     Ok(())
 }
 
