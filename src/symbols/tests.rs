@@ -241,6 +241,7 @@ void runLive() {
             .collect::<Vec<_>>(),
         vec![
             ("Mode", "off", MemberKind::EnumConstant),
+            ("Controller", "named", MemberKind::Constructor),
             ("Controller", "_unusedField", MemberKind::Field),
             ("Controller", "_unused", MemberKind::Method),
             ("Controller", "publicUnused", MemberKind::Method),

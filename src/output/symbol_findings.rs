@@ -2,6 +2,7 @@ use std::path::Path;
 
 use super::format::{declaration_kind, display_path};
 use super::{Finding, FindingAction, FindingKind, Severity, SymbolReport};
+use crate::extract::is_unnamed_extension;
 use crate::{
     DeclarationKind, DuplicateExport, MemberKind, PrivateTypeLeak, UnusedExport, UnusedMember,
 };
@@ -199,21 +200,29 @@ fn duplicate_export_finding(root: &Path, duplicate: &DuplicateExport) -> Finding
 fn unused_member_finding(root: &Path, unused: &UnusedMember) -> Finding {
     let path = display_path(root, &unused.path);
     let symbol_target = format!("{path}:{}", unused.owner);
-    let (rule_id, kind, noun) = match unused.kind {
+    let (rule_id, kind) = match unused.kind {
         MemberKind::EnumConstant => (
             "dart-decimate/unused-enum-member",
             FindingKind::UnusedEnumMember,
-            "enum constant",
         ),
         _ => (
             "dart-decimate/unused-class-member",
             FindingKind::UnusedClassMember,
-            if unused.name.starts_with('_') {
-                "private class-like member"
-            } else {
-                "public class-like member"
-            },
         ),
+    };
+    let private = unused.name.starts_with('_');
+    let noun = match unused.kind {
+        MemberKind::EnumConstant => "enum constant",
+        MemberKind::Constructor if private => "private constructor",
+        MemberKind::Constructor => "public constructor",
+        MemberKind::Operator => "public operator",
+        _ if private => "private class-like member",
+        _ => "public class-like member",
+    };
+    let (evidence_flag, evidence) = if is_unnamed_extension(&unused.owner) {
+        ("--file", path.as_str())
+    } else {
+        ("--symbol", symbol_target.as_str())
     };
     Finding {
         rule_id: rule_id.to_owned(),
@@ -242,8 +251,8 @@ fn unused_member_finding(root: &Path, unused: &UnusedMember) -> Finding {
                 "inspect",
                 "--format",
                 "json",
-                "--symbol",
-                symbol_target.as_str(),
+                evidence_flag,
+                evidence,
             ])
             .with_suppression_comment(format!("// dart-decimate-ignore-next-line {}", kind_key(kind))),
         ],

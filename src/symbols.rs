@@ -18,6 +18,8 @@ mod duplicate_declarations;
 mod extensions;
 mod index;
 use index::ReachableCounts;
+mod member_uses;
+use member_uses::{ReachableMemberUses, is_unnamed_constructor};
 pub(crate) mod path_filters;
 mod private_type_leaks;
 mod riverpod;
@@ -293,6 +295,7 @@ fn unused_members(
     (reachable_files, dead_files): (&BTreeSet<PathBuf>, &BTreeSet<PathBuf>),
 ) -> (Vec<UnusedMember>, usize, UnreadOutside) {
     let public_members = PublicMemberContext::new(project, dead_code, index);
+    let member_uses = ReachableMemberUses::new(project, index, reachable_files);
     let mut unused_members = index
         .members
         .iter()
@@ -300,7 +303,7 @@ fn unused_members(
             unused_member_from_declaration(
                 project,
                 index,
-                counts,
+                (counts, &member_uses),
                 (reachable_files, dead_files),
                 &public_members,
                 member,
@@ -503,7 +506,7 @@ fn is_simple_unused_declaration(
 fn unused_member_from_declaration(
     project: &ScannedProject,
     index: &SymbolIndex,
-    counts: &ReachableCounts<'_>,
+    (counts, member_uses): (&ReachableCounts<'_>, &ReachableMemberUses<'_>),
     (reachable_files, dead_files): (&BTreeSet<PathBuf>, &BTreeSet<PathBuf>),
     public_members: &PublicMemberContext,
     indexed: &IndexedMember,
@@ -522,13 +525,20 @@ fn unused_member_from_declaration(
         counts.qualified_reference_count(&indexed.member.owner, &indexed.member.name)
             + counts.dot_shorthand_reference_count(&indexed.member.name)
             + counts.qualified_reference_count(&indexed.member.owner, "values")
+    } else if indexed.member.kind == MemberKind::Operator {
+        member_uses.operator_count(counts, indexed)
+    } else if indexed.member.kind == MemberKind::Constructor {
+        member_uses.constructor_count(index, counts, indexed)
     } else if is_private(&indexed.member.name) {
         let library = index.library_path(&indexed.path);
         counts.private_library_reference_count(&indexed.member.name, library)
     } else {
         counts.reference_count(&indexed.member.name)
     };
-    if reference_count != 0 {
+    if reference_count != 0
+        || (indexed.member.kind == MemberKind::Constructor
+            && member_uses.class_needs_constructor(index, counts, indexed))
+    {
         return None;
     }
 
@@ -536,7 +546,11 @@ fn unused_member_from_declaration(
         path: indexed.path.clone(),
         owner: indexed.member.owner.clone(),
         kind: indexed.member.kind,
-        name: indexed.member.name.clone(),
+        name: if is_unnamed_constructor(indexed) {
+            "new".to_owned()
+        } else {
+            indexed.member.name.clone()
+        },
         location: indexed.member.location,
         reference_count,
         safe_to_delete: false,
@@ -557,11 +571,13 @@ fn should_check_member(
         MemberKind::Field | MemberKind::Getter | MemberKind::Setter | MemberKind::Method => {
             is_private(&indexed.member.name) || public_members.checks(index, indexed)
         }
-        MemberKind::Constructor | MemberKind::Operator => false,
+        MemberKind::Operator => public_members.checks(index, indexed),
+        MemberKind::Constructor => public_members.checks_constructor(index, indexed),
     }
 }
 
 const CONTRACT_MEMBER_NAMES: &[&str] = &[
+    "==",
     "build",
     "call",
     "createState",
@@ -574,7 +590,6 @@ const CONTRACT_MEMBER_NAMES: &[&str] = &[
 
 struct PublicMemberContext {
     root: PathBuf,
-    class_owners: BTreeSet<(PathBuf, String)>,
     generated_part_libraries: BTreeSet<PathBuf>,
     entry_points: BTreeSet<PathBuf>,
     packages: Vec<PackageScope>,
@@ -914,7 +929,11 @@ fn checkable_classes(index: &SymbolIndex) -> BTreeSet<ClassKey> {
         .filter(|indexed| {
             matches!(
                 indexed.member.kind,
-                MemberKind::Field | MemberKind::Getter | MemberKind::Setter | MemberKind::Method
+                MemberKind::Field
+                    | MemberKind::Getter
+                    | MemberKind::Setter
+                    | MemberKind::Method
+                    | MemberKind::Operator
             )
         })
         .map(|indexed| ClassKey {
@@ -1087,17 +1106,6 @@ impl PublicMemberContext {
             interface_skips: interface_skips(project, index),
             packages,
             public_classes,
-            class_owners: index
-                .declarations
-                .iter()
-                .filter(|indexed| {
-                    matches!(
-                        indexed.declaration.kind,
-                        DeclarationKind::Class | DeclarationKind::Mixin
-                    )
-                })
-                .map(|indexed| (indexed.path.clone(), indexed.declaration.name.clone()))
-                .collect(),
             generated_part_libraries: project
                 .files
                 .iter()
@@ -1134,11 +1142,8 @@ impl PublicMemberContext {
     }
 
     fn checks(&self, index: &SymbolIndex, indexed: &IndexedMember) -> bool {
-        !indexed.member.contract
-            && !CONTRACT_MEMBER_NAMES.contains(&indexed.member.name.as_str())
-            && self
-                .class_owners
-                .contains(&(indexed.path.clone(), indexed.member.owner.clone()))
+        self.is_open(index, indexed)
+            && self.is_internal(indexed)
             && !self.interface_skips.protects(
                 &ClassKey {
                     path: indexed.path.clone(),
@@ -1146,8 +1151,21 @@ impl PublicMemberContext {
                 },
                 &indexed.member.name,
             )
-            && !self.is_runtime_entry(&self.root, &indexed.path)
+    }
+
+    fn checks_constructor(&self, index: &SymbolIndex, indexed: &IndexedMember) -> bool {
+        self.is_open(index, indexed)
+            && (is_private(&indexed.member.name) || self.is_internal(indexed))
+    }
+
+    fn is_internal(&self, indexed: &IndexedMember) -> bool {
+        !self.is_runtime_entry(&self.root, &indexed.path)
             && !self.exports_class(&indexed.path, &indexed.member.owner)
+    }
+
+    fn is_open(&self, index: &SymbolIndex, indexed: &IndexedMember) -> bool {
+        !indexed.member.contract
+            && !CONTRACT_MEMBER_NAMES.contains(&indexed.member.name.as_str())
             && !self
                 .generated_part_libraries
                 .contains(index.library_path(&indexed.path))
