@@ -22,6 +22,8 @@ mod member_uses;
 use member_uses::{ReachableMemberUses, is_unnamed_constructor};
 pub(crate) mod path_filters;
 mod private_type_leaks;
+mod public_api;
+use public_api::PublicApi;
 mod riverpod;
 mod semantic_evidence;
 use duplicate_declarations::duplicate_declarations_across_libraries;
@@ -566,7 +568,9 @@ fn should_check_member(
         MemberKind::EnumConstant => {
             !is_private(&indexed.member.name)
                 && !index.is_public_export(&indexed.path, &indexed.member.owner)
-                && !public_members.exports_class(&indexed.path, &indexed.member.owner)
+                && !public_members
+                    .public_api
+                    .exports(&indexed.path, &indexed.member.owner)
         }
         MemberKind::Field | MemberKind::Getter | MemberKind::Setter | MemberKind::Method => {
             is_private(&indexed.member.name) || public_members.checks(index, indexed)
@@ -593,8 +597,7 @@ struct PublicMemberContext {
     generated_part_libraries: BTreeSet<PathBuf>,
     entry_points: BTreeSet<PathBuf>,
     packages: Vec<PackageScope>,
-    public_classes: BTreeSet<(PathBuf, String)>,
-    classes_behind_exports: BTreeSet<ClassKey>,
+    public_api: PublicApi,
     interface_skips: InterfaceSkips,
 }
 
@@ -944,41 +947,11 @@ fn checkable_classes(index: &SymbolIndex) -> BTreeSet<ClassKey> {
         .collect()
 }
 
-fn classes_behind_exports(
-    classes: &BTreeMap<ClassKey, HierarchyClass>,
-    public_classes: &BTreeSet<(PathBuf, String)>,
-) -> BTreeSet<ClassKey> {
-    let mut behind = BTreeSet::new();
-    let mut pending = public_classes
-        .iter()
-        .map(|(path, name)| ClassKey {
-            path: path.clone(),
-            name: name.clone(),
-        })
-        .collect::<Vec<_>>();
-    while let Some(class) = pending.pop() {
-        let Some(links) = classes.get(&class) else {
-            continue;
-        };
-        for supertype in links
-            .extended
-            .iter()
-            .chain(&links.mixed)
-            .chain(&links.implemented)
-        {
-            if behind.insert(supertype.clone()) {
-                pending.push(supertype.clone());
-            }
-        }
-    }
-    behind
-}
-
 fn interface_skips(
     project: &ScannedProject,
     index: &SymbolIndex,
-    public_classes: &BTreeSet<(PathBuf, String)>,
-) -> (InterfaceSkips, BTreeSet<ClassKey>) {
+    public_api: &mut PublicApi,
+) -> InterfaceSkips {
     let Hierarchy {
         classes,
         member_names,
@@ -1068,7 +1041,8 @@ fn interface_skips(
         }
     }
     skips.missing_imports = reachable_missing_files(project, &unread_libraries);
-    (skips, classes_behind_exports(&classes, public_classes))
+    public_api.follow_supertypes(&classes);
+    skips
 }
 
 fn inherited(
@@ -1127,23 +1101,19 @@ fn owning_scope<'scope>(
 impl PublicMemberContext {
     fn new(project: &ScannedProject, dead_code: &DeadCodeReport, index: &SymbolIndex) -> Self {
         let packages = package_scopes(&project.root, &project.ignore_patterns);
-        let public_classes = public_exported_declarations_from(project, |path| {
+        let exported = public_exported_declarations_from(project, |path| {
             owning_scope(&packages, path).map_or_else(
                 || is_public_library_entry(&project.root, path),
                 |scope| !scope.application && is_public_library_entry(&scope.root, path),
             )
-        })
-        .into_iter()
-        .map(|exported| (exported.path, exported.declaration.name))
-        .collect();
-        let (interface_skips, classes_behind_exports) =
-            interface_skips(project, index, &public_classes);
+        });
+        let mut public_api = PublicApi::new(project, index, &exported);
+        let interface_skips = interface_skips(project, index, &mut public_api);
         Self {
             root: project.root.clone(),
             interface_skips,
-            classes_behind_exports,
             packages,
-            public_classes,
+            public_api,
             generated_part_libraries: project
                 .files
                 .iter()
@@ -1162,11 +1132,6 @@ impl PublicMemberContext {
         }
     }
 
-    fn exports_class(&self, path: &Path, owner: &str) -> bool {
-        self.public_classes
-            .contains(&(path.to_path_buf(), owner.to_owned()))
-    }
-
     fn in_checked_source(&self, root: &Path, path: &Path) -> bool {
         let root = owning_scope(&self.packages, path).map_or(root, |scope| scope.root.as_path());
         is_library_source(root, path) || is_bin_source(root, path)
@@ -1182,6 +1147,7 @@ impl PublicMemberContext {
     fn checks(&self, index: &SymbolIndex, indexed: &IndexedMember) -> bool {
         self.is_open(index, indexed)
             && self.is_internal(indexed)
+            && !self.public_api.hands_out(indexed)
             && !self.interface_skips.protects(
                 &ClassKey {
                     path: indexed.path.clone(),
@@ -1198,11 +1164,7 @@ impl PublicMemberContext {
 
     fn is_internal(&self, indexed: &IndexedMember) -> bool {
         !self.is_runtime_entry(&self.root, &indexed.path)
-            && !self.exports_class(&indexed.path, &indexed.member.owner)
-            && !self.classes_behind_exports.contains(&ClassKey {
-                path: indexed.path.clone(),
-                name: indexed.member.owner.clone(),
-            })
+            && !self.public_api.names_owner_of(indexed)
     }
 
     fn is_open(&self, index: &SymbolIndex, indexed: &IndexedMember) -> bool {
