@@ -1,7 +1,8 @@
 use tree_sitter::Node;
 
 use super::uses::{
-    MemberUses, OpenOperator, is_named_after_a_dot, is_type_only, may_run_an_unnamed_constructor,
+    MemberUses, OpenOperator, is_type_only, may_be_named_after_a_dot,
+    may_run_an_unnamed_constructor,
 };
 use super::{DOT_SHORTHAND_QUALIFIER, IdentifierReference, Location};
 
@@ -196,7 +197,7 @@ fn collect_identifier(
         return;
     };
     if name == "_" {
-        if !is_declaration_name(place) && is_named_after_a_dot(node, source) {
+        if !is_declaration_name(place) && may_be_named_after_a_dot(node, source) {
             uses.construct(name);
         }
         return;
