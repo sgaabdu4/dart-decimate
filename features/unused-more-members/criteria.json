@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "outcome": "A person who checks a Dart project also hears of constructors, operators and members of enums, extensions and extension types that nothing uses.",
+  "scope": "The new findings use the rule unused-class-member, so suppressions, baselines, settings, the JSON format and the MCP tools stay. An extension that only its operator or its call method reaches is no unused export any more. The walk that collects references asks the parser for no parent node, which makes a check faster. The version goes to 0.0.86. Uses are matched by name or symbol without types, so a common name or operator stays silent.",
+  "undo": "Revert the merge commit and release a higher version. Published versions stay on npm.",
+  "criteria": [
+    {
+      "id": "unused-constructor",
+      "text": "A constructor that nothing calls is reported.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "a_constructor_that_nothing_calls_is_reported"
+      }
+    },
+    {
+      "id": "unnamed-constructor",
+      "text": "An unnamed constructor is reported when the class serves only as a type, a namespace or through a named constructor.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "an_unnamed_constructor_of_a_class_that_is_only_a_type_or_a_namespace_is_reported"
+      }
+    },
+    {
+      "id": "constructor-calls",
+      "text": "Each way to call a constructor or to pass it on counts as a use.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "a_constructor_counts_as_used_in_each_way_to_call_it"
+      }
+    },
+    {
+      "id": "constructor-alias",
+      "text": "A call through an import prefix, a typedef or an annotation counts as a use.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "a_constructor_counts_as_used_through_a_prefix_an_alias_or_an_annotation"
+      }
+    },
+    {
+      "id": "constructor-chain",
+      "text": "A constructor that another constructor or a subclass calls is kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "a_constructor_that_another_constructor_or_a_subclass_calls_is_kept"
+      }
+    },
+    {
+      "id": "needed-constructor",
+      "text": "A constructor that only prevents instances, or that the class cannot lose, is kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "a_constructor_that_the_class_needs_is_kept"
+      }
+    },
+    {
+      "id": "constructor-contract",
+      "text": "Constructors with an annotation, a contract name or an unclear call are kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "constructors_with_a_contract_or_an_unclear_call_are_kept"
+      }
+    },
+    {
+      "id": "exported-api",
+      "text": "Members that a published package exports, and those beside generated parts, are kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "constructors_of_an_exported_class_and_beside_generated_parts_are_kept"
+      }
+    },
+    {
+      "id": "new-constructor-syntax",
+      "text": "Concise and primary constructors of new Dart versions give no false report.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "concise_and_primary_constructors_are_judged_without_a_false_report"
+      }
+    },
+    {
+      "id": "unused-operator",
+      "text": "An operator that nothing uses is reported, unary and binary minus apart, reading and writing by index apart.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "an_operator_that_nothing_uses_is_reported"
+      }
+    },
+    {
+      "id": "operator-uses",
+      "text": "Each way to write an operator counts as a use.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "an_operator_counts_as_used_in_each_way_to_write_it"
+      }
+    },
+    {
+      "id": "operator-contract",
+      "text": "An operator that an interface or the framework calls is kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "an_operator_that_an_interface_or_a_framework_calls_is_kept"
+      }
+    },
+    {
+      "id": "extension-members",
+      "text": "Unused members of named, unnamed and private extensions are reported.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "members_of_extensions_are_judged"
+      }
+    },
+    {
+      "id": "extension-export",
+      "text": "An extension that only its operator or its call method reaches is no unused export.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "an_extension_that_only_an_operator_or_a_call_reaches_is_no_unused_export"
+      }
+    },
+    {
+      "id": "extension-types",
+      "text": "Unused members of extension types are reported, the representation field is not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "members_of_extension_types_are_judged"
+      }
+    },
+    {
+      "id": "enum-members",
+      "text": "Unused members of enums are reported.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "members_of_enums_are_judged"
+      }
+    },
+    {
+      "id": "indirect-reads",
+      "text": "Members that patterns, records and text read are kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "members_that_patterns_records_and_text_read_are_kept"
+      }
+    },
+    {
+      "id": "same-contract",
+      "text": "The new findings keep the rule, the suppression comment and safe_to_delete false.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "new_findings_keep_the_rule_the_text_and_the_suppression"
+      }
+    },
+    {
+      "id": "speed-budget",
+      "text": "A check of the fixture app stays inside its time limit.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/performance/check-fixture.test.mjs",
+        "test": "check scans the Flutter fixture app within the latency budget"
+      }
+    },
+    {
+      "id": "same-versions",
+      "text": "The program, the npm package and the documents name the same version.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/js/release-guards.test.mjs",
+        "test": "version sync accepts matching manifests and lockfile"
+      }
+    }
+  ]
+}
