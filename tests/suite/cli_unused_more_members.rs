@@ -84,6 +84,10 @@ fn a_constructor_counts_as_used_in_each_way_to_call_it() -> TestResult {
         "print(new Pair().left); print(new Pair.named().left);",
         "print(const Pair().left); print(const Pair.named().left);",
         "print(Pair<int>().left); print(Pair<int>.named().left);",
+        "print(Pair.new().left); print(Pair<int>.new().left); print(const Pair.named().left);",
+        "print(new Pair.new().left); print(new Pair.named().left);",
+        "print(const Pair<int>.new().left); print(Pair.named().left);",
+        "bool b = true; List<Pair> l = [if (b) .new() else .named()]; print(l.first.left);",
         "print([0].map(Pair.new).first.left); print([0].map(Pair.named).first.left);",
         "print([0].map(Pair<int>.new).first.left); print([0].map(Pair<int>.named).first.left);",
         "Pair a = .new(); Pair b = .named(); print(a.left + b.left);",
@@ -308,6 +312,7 @@ fn an_operator_counts_as_used_in_each_way_to_write_it() -> TestResult {
         ("[]", "print(Vec()..[0]);"),
         ("[]", "dynamic it = Vec(); print(it?..[0]);"),
         ("[]", "print(Vec()..[0].hashCode);"),
+        ("[]", "dynamic it = [Vec()]; print(it..first?[0]);"),
         ("[]", "dynamic it = Vec(); it[0] ??= 1;"),
         ("[]", "dynamic it = Vec(); it[0]++;"),
         ("==", "print(1);"),
@@ -323,6 +328,7 @@ fn an_operator_counts_as_used_in_each_way_to_write_it() -> TestResult {
         "dynamic it = Vec(); it[0]--;",
         "dynamic it = Vec(); it..[0] += 1;",
         "dynamic it = [Vec()]; it..first[0] = 1;",
+        "dynamic it = [Vec()]; it..first?[0] = 1;",
     ] {
         expect(&[case(store, body, &[])])?;
     }
