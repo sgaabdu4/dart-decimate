@@ -63,7 +63,10 @@ impl MemberUses {
             | "relational_operator" => self.operator(text(node, source)),
             "increment_operator" => self.operator(&text(node, source)[..1]),
             "unary_expression" => self.unary(node, source),
-            "index_expression" | "null_aware_index_expression" | "cascade_index_expression" => {
+            "index_expression"
+            | "null_aware_index_expression"
+            | "cascade_index_expression"
+            | "cascade_null_aware_index_expression" => {
                 self.operator("[]");
             }
             "cascade_selector" if text(node, source).starts_with('[') => self.operator("[]"),
@@ -80,6 +83,7 @@ impl MemberUses {
             }
             "cascade_section" => self.cascade_section(node, source),
             "enum_declaration" => self.enum_constants(node, source),
+            "static_member_shorthand" if names_new(node) => self.construct("new"),
             "redirection" => self.redirection(node, parent, source),
             _ => {}
         }
@@ -147,7 +151,9 @@ impl MemberUses {
         let mut indexed = false;
         for child in node.children(&mut cursor) {
             match child.kind() {
-                "cascade_index_expression" => indexed = true,
+                "cascade_index_expression" | "cascade_null_aware_index_expression" => {
+                    indexed = true;
+                }
                 "cascade_selector" => indexed = text(child, source).starts_with('['),
                 kind if !child.is_named() && kind.ends_with('=') => {
                     self.compound(kind);
@@ -206,7 +212,8 @@ pub(super) fn may_run_an_unnamed_constructor(
         return false;
     }
     match parent.kind() {
-        "object_pattern" | "constructor_invocation" | "extension_type_name" => return false,
+        "object_pattern" | "extension_type_name" => return false,
+        "constructor_invocation" if names_another_constructor(parent) => return false,
         "type" if type_only => return false,
         _ => {}
     }
@@ -225,9 +232,7 @@ pub(super) fn may_run_an_unnamed_constructor(
 
 pub(super) fn is_type_only(node: Node<'_>, parent: Node<'_>) -> bool {
     match parent.kind() {
-        "new_expression" | "const_object_expression" => {
-            parent.child_by_field_name("constructor").is_some()
-        }
+        "new_expression" | "const_object_expression" => names_another_constructor(parent),
         kind => node.kind() == "type" && TYPE_ONLY_PARENTS.contains(&kind),
     }
 }
@@ -237,10 +242,26 @@ pub(crate) fn names_a_type(name: &str) -> bool {
         .starts_with(|first: char| first.is_ascii_uppercase())
 }
 
-pub(super) fn is_named_after_a_dot(node: Node<'_>, source: &str) -> bool {
-    source
-        .get(..node.start_byte())
-        .is_some_and(|before| before.trim_end().ends_with('.'))
+pub(super) fn may_be_named_after_a_dot(node: Node<'_>, source: &str) -> bool {
+    let before = source.get(..node.start_byte()).unwrap_or_default();
+    let before = before.trim_end();
+    before.ends_with('.')
+        || before.ends_with("*/")
+        || before
+            .rsplit('\n')
+            .next()
+            .is_some_and(|line| line.contains("//"))
+}
+
+fn names_new(node: Node<'_>) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .any(|child| child.kind() == "new")
+}
+
+fn names_another_constructor(call: Node<'_>) -> bool {
+    call.child_by_field_name("constructor")
+        .is_some_and(|constructor| constructor.kind() != "new")
 }
 
 fn known_operator(symbol: &str) -> Option<&'static str> {
