@@ -77,6 +77,33 @@
       }
     },
     {
+      "id": "passed-on-api",
+      "text": "Members that an exported subtype or alias passes on are kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "members_that_an_exported_subtype_or_alias_passes_on_are_kept"
+      }
+    },
+    {
+      "id": "handed-out-api",
+      "text": "Operators, and members of enums and extension types, that exported code can hand out are kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "members_of_a_type_that_the_exported_api_hands_out_are_kept"
+      }
+    },
+    {
+      "id": "app-beside-package",
+      "text": "An app is no part of the API of a package beside it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/suite/cli_unused_more_members.rs",
+        "test": "an_app_is_no_part_of_the_api_of_a_package_beside_it"
+      }
+    },
+    {
       "id": "new-constructor-syntax",
       "text": "Concise and primary constructors of new Dart versions give no false report.",
       "proof": {
