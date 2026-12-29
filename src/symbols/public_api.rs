@@ -6,7 +6,8 @@ use crate::graph::normalize_against;
 use crate::widgets::resolution::ClassKey;
 use crate::{DeclarationKind, IdentifierReference, MemberKind, ScannedProject};
 
-use super::{HierarchyClass, IndexedMember, PublicExportedDeclaration, SymbolIndex};
+use super::hierarchy::HierarchyClass;
+use super::{IndexedMember, PublicExportedDeclaration, SymbolIndex};
 
 /// What users of a published package can name, inherit or be handed.
 pub(super) struct PublicApi {
