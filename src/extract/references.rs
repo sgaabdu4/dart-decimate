@@ -1,5 +1,8 @@
 use tree_sitter::Node;
 
+use super::uses::{
+    MemberUses, OpenOperator, is_named_after_a_dot, is_type_only, may_run_an_unnamed_constructor,
+};
 use super::{DOT_SHORTHAND_QUALIFIER, IdentifierReference, Location};
 
 pub(super) fn extract_dot_shorthand_references(source: &str) -> Vec<IdentifierReference> {
@@ -89,28 +92,42 @@ struct Place<'tree> {
     field: Option<&'tree str>,
     in_pattern: bool,
     in_record_pattern: bool,
+    type_only: bool,
+}
+
+struct OpenNode<'tree> {
+    children: Place<'tree>,
+    operator: Option<OpenOperator>,
 }
 
 pub(super) fn extract_identifier_references(
     root: Node<'_>,
     source: &str,
-) -> Vec<IdentifierReference> {
-    let mut references = Vec::new();
+) -> (Vec<IdentifierReference>, MemberUses) {
+    let mut found = (Vec::new(), MemberUses::default());
     let mut cursor = root.walk();
-    let mut open = Vec::<Place<'_>>::new();
+    let mut open = Vec::<OpenNode<'_>>::new();
     loop {
         let node = cursor.node();
-        let place = open.last().map_or_else(Place::default, |children| Place {
+        let place = open.last().map_or_else(Place::default, |parent| Place {
             field: cursor.field_name(),
-            ..*children
+            ..parent.children
         });
-        if collect_from_node(node, place, source, &mut references) && cursor.goto_first_child() {
-            open.push(place.of_children(node));
+        if collect_from_node(node, place, source, &mut found) && cursor.goto_first_child() {
+            open.push(OpenNode {
+                children: place.of_children(node),
+                operator: (node.kind() == "method_declaration")
+                    .then(|| found.1.open_operator(node, source))
+                    .flatten(),
+            });
             continue;
         }
         while !cursor.goto_next_sibling() {
-            if open.pop().is_none() {
-                return references;
+            let Some(closed) = open.pop() else {
+                return found;
+            };
+            if let Some(operator) = closed.operator {
+                found.1.close_operator(&operator);
             }
             cursor.goto_parent();
         }
@@ -129,6 +146,8 @@ impl<'tree> Place<'tree> {
                 "object_pattern" => false,
                 _ => self.in_record_pattern,
             },
+            type_only: kind == "type"
+                && self.parent.is_some_and(|parent| is_type_only(node, parent)),
         }
     }
 }
@@ -137,12 +156,13 @@ fn collect_from_node(
     node: Node<'_>,
     place: Place<'_>,
     source: &str,
-    references: &mut Vec<IdentifierReference>,
+    found: &mut (Vec<IdentifierReference>, MemberUses),
 ) -> bool {
     match node.kind() {
         "import_or_export" | "part_directive" => return false,
-        "identifier" | "type_identifier" => collect_identifier(node, place, source, references),
-        "string_literal" => collect_string_interpolation_references(node, source, references),
+        "identifier" | "type_identifier" => collect_identifier(node, place, source, found),
+        "string_literal" => collect_string_interpolation_references(node, source, &mut found.0),
+        _ if node.is_named() => found.1.record_node(node, place.parent, source),
         _ => {}
     }
     true
@@ -152,13 +172,24 @@ fn collect_identifier(
     node: Node<'_>,
     place: Place<'_>,
     source: &str,
-    references: &mut Vec<IdentifierReference>,
+    (references, uses): &mut (Vec<IdentifierReference>, MemberUses),
 ) {
     let Ok(name) = node.utf8_text(source.as_bytes()) else {
         return;
     };
-    if name == "_" || !is_reference_identifier(node, place, source) {
+    if name == "_" {
+        if !is_declaration_name(place) && is_named_after_a_dot(node, source) {
+            uses.construct(name);
+        }
         return;
+    }
+    if !is_reference_identifier(node, place, source) {
+        return;
+    }
+    if let Some(parent) = place.parent
+        && may_run_an_unnamed_constructor(node, parent, place.type_only, source)
+    {
+        uses.construct(name);
     }
     references.push(IdentifierReference {
         name: name.to_owned(),
