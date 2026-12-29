@@ -486,6 +486,34 @@ fn members_that_an_exported_subtype_or_alias_passes_on_are_kept() -> TestResult 
 }
 
 #[test]
+fn members_of_a_type_that_the_exported_api_hands_out_are_kept() -> TestResult {
+    let items = "enum Tone {\n  low;\n  int get level => 1;\n}\nextension type Id(int it) {\n  int get next => 1;\n}\nclass Vec {\n  Vec();\n  Vec.spare();\n  Vec operator %(Vec it) => it;\n}\nenum Hidden {\n  one;\n  int get level2 => 1;\n}\nTone tone() => Tone.low;\nextension Toned on int {\n  Tone get toned => Tone.low;\n}\n";
+    for api in [
+        "Tone go() => throw 1;\nId id() => throw 1;\nVec vec() => Vec();",
+        "class Kit {\n  final tone = Tone.low;\n  Id get id => Id(1);\n  Vec vec() => Vec();\n}",
+        "final it = tone();\nfinal id = Id(1);\nfinal vec = Vec();",
+        "final it = 1.toned;\nfinal make = () => (Id(1), Vec());",
+    ] {
+        let fixture = tempfile::tempdir()?;
+        write(&fixture, "pubspec.yaml", "name: kit\nversion: 1.0.0\n")?;
+        write(
+            &fixture,
+            "lib/kit.dart",
+            &format!("import 'src/items.dart';\nimport 'src/inner.dart';\n{api}\n"),
+        )?;
+        write(
+            &fixture,
+            "lib/src/inner.dart",
+            "import 'items.dart';\nHidden unused() => Hidden.one;\n",
+        )?;
+        write(&fixture, "lib/src/items.dart", items)?;
+        let unused = unused_members(&strict_check(&fixture)?);
+        assert_eq!(unused, ["Vec.spare", "Hidden.level2"], "{api}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_operator_that_a_tween_without_its_name_calls_is_kept() -> TestResult {
     expect(&[case(
         "class Vec {\n  Vec operator *(double it) => this;\n}\nclass Builder<T> {\n  Builder({this.tween});\n  Object? tween;\n}\n",
