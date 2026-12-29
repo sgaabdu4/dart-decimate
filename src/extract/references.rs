@@ -90,14 +90,22 @@ fn collect_dot_shorthand_interpolations(
 struct Place<'tree> {
     parent: Option<Node<'tree>>,
     field: Option<&'tree str>,
-    in_pattern: bool,
-    in_record_pattern: bool,
+    pattern: Pattern,
+    in_directive: bool,
     type_only: bool,
 }
 
 struct OpenNode<'tree> {
     children: Place<'tree>,
     operator: Option<OpenOperator>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Pattern {
+    #[default]
+    Outside,
+    Record,
+    Other,
 }
 
 pub(super) fn extract_identifier_references(
@@ -113,7 +121,8 @@ pub(super) fn extract_identifier_references(
             field: cursor.field_name(),
             ..parent.children
         });
-        if collect_from_node(node, place, source, &mut found) && cursor.goto_first_child() {
+        collect_from_node(node, place, source, &mut found);
+        if cursor.goto_first_child() {
             open.push(OpenNode {
                 children: place.of_children(node),
                 operator: (node.kind() == "method_declaration")
@@ -140,11 +149,20 @@ impl<'tree> Place<'tree> {
         Self {
             parent: Some(node),
             field: None,
-            in_pattern: self.in_pattern || PATTERN_KINDS.contains(&kind),
-            in_record_pattern: match kind {
-                "record_pattern" => true,
-                "object_pattern" => false,
-                _ => self.in_record_pattern,
+            pattern: match kind {
+                "record_pattern" => Pattern::Record,
+                "object_pattern" => Pattern::Other,
+                "constant_pattern" | "list_pattern" | "map_pattern"
+                    if self.pattern == Pattern::Outside =>
+                {
+                    Pattern::Other
+                }
+                _ => self.pattern,
+            },
+            in_directive: match kind {
+                "import_or_export" | "part_directive" => true,
+                "annotation" => false,
+                _ => self.in_directive,
             },
             type_only: kind == "type"
                 && self.parent.is_some_and(|parent| is_type_only(node, parent)),
@@ -157,15 +175,15 @@ fn collect_from_node(
     place: Place<'_>,
     source: &str,
     found: &mut (Vec<IdentifierReference>, MemberUses),
-) -> bool {
+) {
     match node.kind() {
-        "import_or_export" | "part_directive" => return false,
-        "identifier" | "type_identifier" => collect_identifier(node, place, source, found),
+        "identifier" | "type_identifier" if !place.in_directive => {
+            collect_identifier(node, place, source, found);
+        }
         "string_literal" => collect_string_interpolation_references(node, source, &mut found.0),
         _ if node.is_named() => found.1.record_node(node, place.parent, source),
         _ => {}
     }
-    true
 }
 
 fn collect_identifier(
@@ -508,8 +526,8 @@ fn is_reference_identifier(node: Node<'_>, place: Place<'_>, source: &str) -> bo
         return true;
     };
     if parent.kind() == "variable_pattern"
-        || (place.in_pattern && is_pattern_binding(node, source))
-        || (place.in_record_pattern && is_pattern_field_label(node, source))
+        || (place.pattern != Pattern::Outside && is_pattern_binding(node, source))
+        || (place.pattern == Pattern::Record && is_pattern_field_label(node, source))
     {
         return false;
     }
@@ -525,14 +543,6 @@ fn is_declaration_name(place: Place<'_>) -> bool {
             .parent
             .is_some_and(|parent| DECLARATION_NAME_OWNER_KINDS.contains(&parent.kind()))
 }
-
-const PATTERN_KINDS: &[&str] = &[
-    "constant_pattern",
-    "list_pattern",
-    "map_pattern",
-    "object_pattern",
-    "record_pattern",
-];
 
 const DECLARATION_NAME_OWNER_KINDS: &[&str] = &[
     "class_declaration",
