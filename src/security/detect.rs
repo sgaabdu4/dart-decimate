@@ -10,7 +10,8 @@ use super::{
     SecurityBlindSpotReason, SecurityCategory, SecurityConfidence, SecurityOccurrence,
 };
 use crate::Location;
-use crate::dart_parser::parse_dart_source_lossy;
+use crate::comment_marks::CommentMarks;
+use crate::dart_parser::{ParsedDart, parse_dart_source_lossy};
 use crate::generated::{is_flutterfire_options_path, is_generated_dart_path};
 
 mod process_arguments;
@@ -26,12 +27,20 @@ pub(super) fn detect_in_source(
     detect_firebase_api_keys(path, source, &mut result.candidates);
     detect_hardcoded_secrets(path, source, &mut result.candidates);
     detect_insecure_transport(path, source, &mut result.candidates);
-    detect_tls_bypass(path, source, catalogue, &mut result);
+    // One parse serves each detector that reads the tree; each parsed the same source again before.
+    let parsed = parse_dart_source_lossy(path, source).ok();
+    detect_tls_bypass(path, source, parsed.as_ref(), catalogue, &mut result);
     detect_webview_risk(path, source, catalogue, &mut result.candidates);
-    detect_process_execution(path, source, catalogue, inherited_imports, &mut result);
-    detect_raw_sql(path, source, catalogue, &mut result);
+    detect_process_execution(
+        path,
+        parsed.as_ref(),
+        catalogue,
+        inherited_imports,
+        &mut result,
+    );
+    detect_raw_sql(path, source, parsed.as_ref(), catalogue, &mut result);
     detect_plain_secret_storage(path, source, catalogue, &mut result.candidates);
-    weak_randomness::detect(path, source, catalogue, &mut result);
+    weak_randomness::detect(path, source, parsed.as_ref(), catalogue, &mut result);
     result
 }
 
@@ -50,8 +59,9 @@ fn detect_hardcoded_secrets(
     source: &str,
     candidates: &mut Vec<DetectedSecurityCandidate>,
 ) {
+    let comments = CommentMarks::new(source);
     for literal in string_literals(source) {
-        if is_comment_match(source, literal.index) {
+        if comments.covers(literal.index) {
             continue;
         }
         if let Some(relative_index) = javascript_password_autofill_index(&literal.value) {
@@ -156,8 +166,9 @@ fn detect_firebase_api_keys(
     if is_flutterfire_options_path(path) {
         return;
     }
+    let comments = CommentMarks::new(source);
     for literal in string_literals(source) {
-        if is_comment_match(source, literal.index)
+        if comments.covers(literal.index)
             || is_placeholder(&literal.value)
             || !concrete_firebase_api_key_literal(&literal.value)
             || !firebase_api_key_context(source, literal.index)
@@ -181,8 +192,9 @@ fn detect_insecure_transport(
     source: &str,
     candidates: &mut Vec<DetectedSecurityCandidate>,
 ) {
+    let comments = CommentMarks::new(source);
     for literal in string_literals(source) {
-        if is_comment_match(source, literal.index)
+        if comments.covers(literal.index)
             || !literal.value.starts_with("http://")
             || is_local_http_url(&literal.value)
         {
@@ -274,10 +286,11 @@ fn detect_insecure_transport(
 fn detect_tls_bypass(
     path: &Path,
     source: &str,
+    parsed: Option<&ParsedDart<'_>>,
     catalogue: &MatcherCatalogue,
     result: &mut DetectionResult,
 ) {
-    let Ok(parsed) = parse_dart_source_lossy(path, source) else {
+    let Some(parsed) = parsed else {
         return;
     };
     let root = parsed.tree().root_node();
@@ -636,13 +649,13 @@ fn detect_webview_risk(
 
 fn detect_process_execution(
     path: &Path,
-    source: &str,
+    parsed: Option<&ParsedDart<'_>>,
     catalogue: &MatcherCatalogue,
     inherited_imports: Option<&LibraryImportContext>,
     result: &mut DetectionResult,
 ) {
     let matcher = catalogue.by_detector("process-execution");
-    let Ok(parsed) = parse_dart_source_lossy(path, source) else {
+    let Some(parsed) = parsed else {
         return;
     };
     let root = parsed.tree().root_node();
@@ -936,12 +949,12 @@ fn process_call_has_provenance(
 fn detect_raw_sql(
     path: &Path,
     source: &str,
+    parsed: Option<&ParsedDart<'_>>,
     catalogue: &MatcherCatalogue,
     result: &mut DetectionResult,
 ) {
     let matcher = catalogue.by_detector("raw-sql");
-    let parsed = parse_dart_source_lossy(path, source).ok();
-    let root = parsed.as_ref().map(|parsed| parsed.tree().root_node());
+    let root = parsed.map(|parsed| parsed.tree().root_node());
     for pattern in matcher
         .callees
         .iter()
@@ -1104,12 +1117,13 @@ struct StringLiteral {
 }
 
 fn string_literals(source: &str) -> Vec<StringLiteral> {
+    let comments = CommentMarks::new(source);
     let mut literals = Vec::new();
     let mut index = 0;
     let bytes = source.as_bytes();
     while index < bytes.len() {
         if matches!(bytes[index], b'\'' | b'"')
-            && !is_comment_match(source, index)
+            && !comments.covers(index)
             && let Some((value, value_index, end)) = read_string(source, index)
         {
             literals.push(StringLiteral {
@@ -1166,12 +1180,13 @@ fn read_string(source: &str, start: usize) -> Option<(String, usize, usize)> {
 }
 
 fn match_indices(source: &str, pattern: &str) -> Vec<usize> {
+    let comments = CommentMarks::new(source);
     let mut matches = Vec::new();
     let mut offset = 0;
     while let Some(relative) = source[offset..].find(pattern) {
         let index = offset + relative;
         offset = index + pattern.len();
-        if !is_comment_match(source, index) {
+        if !comments.covers(index) {
             matches.push(index);
         }
     }
@@ -3979,18 +3994,6 @@ fn redact_line(line: &str) -> String {
         index += 1;
     }
     redacted.trim().to_owned()
-}
-
-fn is_comment_match(source: &str, index: usize) -> bool {
-    let line_start = source[..index]
-        .rfind('\n')
-        .map_or(0, |position| position + 1);
-    if source[line_start..index].contains("//") {
-        return true;
-    }
-    let last_block_open = source[..index].rfind("/*");
-    let last_block_close = source[..index].rfind("*/");
-    last_block_open.is_some_and(|open| last_block_close.is_none_or(|close| open > close))
 }
 
 fn location_for_index(source: &str, index: usize) -> Location {
