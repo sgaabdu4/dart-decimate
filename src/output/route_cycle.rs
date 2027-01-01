@@ -1,3 +1,4 @@
+use crate::tree_walk::visit_named;
 use std::collections::BTreeSet;
 
 use tree_sitter::Node;
@@ -587,12 +588,4 @@ fn strip_whitespace(text: &str) -> String {
     text.chars()
         .filter(|character| !character.is_whitespace())
         .collect()
-}
-
-fn visit_named(node: Node<'_>, visitor: &mut impl FnMut(Node<'_>)) {
-    visitor(node);
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        visit_named(child, visitor);
-    }
 }

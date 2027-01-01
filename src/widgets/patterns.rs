@@ -1,3 +1,4 @@
+use crate::tree_walk::visit_named;
 use std::collections::BTreeSet;
 
 use tree_sitter::Node;
@@ -2634,14 +2635,6 @@ fn strip_type_arguments(text: &str) -> String {
         }
     }
     stripped
-}
-
-fn visit_named(node: Node<'_>, visitor: &mut impl FnMut(Node<'_>)) {
-    visitor(node);
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        visit_named(child, visitor);
-    }
 }
 
 fn same_node(left: Node<'_>, right: Node<'_>) -> bool {

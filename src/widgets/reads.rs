@@ -1,3 +1,4 @@
+use crate::tree_walk::visit_named;
 use std::collections::BTreeSet;
 
 use tree_sitter::Node;
@@ -652,14 +653,6 @@ fn last_identifier_child<'tree>(node: Node<'tree>, source: &str) -> Option<Node<
             ) && child.utf8_text(source.as_bytes()).ok() != Some("key")
         })
         .last()
-}
-
-fn visit_named(node: Node<'_>, visitor: &mut impl FnMut(Node<'_>)) {
-    visitor(node);
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        visit_named(child, visitor);
-    }
 }
 
 fn direct_named_child<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
