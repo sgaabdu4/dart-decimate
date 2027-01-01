@@ -4015,6 +4015,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_security_scan_parses_a_source_once() {
+        let path = Path::new("lib/scan_once.dart");
+        let source = r"import 'dart:io';
+import 'dart:math';
+final client = HttpClient()..badCertificateCallback = (cert, host, port) => true;
+Future<void> run(Database db, String name) async {
+  await Process.run('ls', [name]);
+  await db.rawQuery('SELECT * FROM t WHERE name = $name');
+  final pick = Random().nextInt(10);
+}
+";
+        let catalogue =
+            MatcherCatalogue::parse().unwrap_or_else(|error| panic!("catalogue: {error:?}"));
+        let parses = crate::dart_parser::track_parse_count(path);
+        let _found = detect_in_source(path, source, &catalogue, None);
+        assert_eq!(parses.count(), 1, "each detector reads the one tree");
+    }
+
+    #[test]
     fn fixed_runtime_lookup_crosses_a_class_without_a_matching_member() {
         let source = r"import 'dart:io';
 final dartExe = Platform.resolvedExecutable;

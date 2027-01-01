@@ -92,7 +92,7 @@ You do not need to install anything permanently. Use the command above.
 For repeatable automation, pin the version:
 
 ```bash
-pnpm dlx dart-decimate@0.0.86
+pnpm dlx dart-decimate@0.0.87
 ```
 
 Add this to `package.json` if you want a short project command:
@@ -103,7 +103,7 @@ Add this to `package.json` if you want a short project command:
     "dart-decimate": "dart-decimate json ."
   },
   "devDependencies": {
-    "dart-decimate": "0.0.86"
+    "dart-decimate": "0.0.87"
   }
 }
 ```
@@ -120,7 +120,7 @@ If you prefer Cargo, install the matching tagged source, not the moving default
 branch:
 
 ```bash
-cargo install --git https://github.com/sgaabdu4/dart-decimate.git --tag v0.0.86 --locked
+cargo install --git https://github.com/sgaabdu4/dart-decimate.git --tag v0.0.87 --locked
 ```
 
 The npm release `X.Y.Z` and Cargo tag `vX.Y.Z` are verified against each other
@@ -130,7 +130,7 @@ Confirm a Cargo build's version with:
 
 ```bash
 dart-decimate --version
-# dart-decimate 0.0.86
+# dart-decimate 0.0.87
 ```
 
 ## What Dart Decimate Looks For
@@ -501,7 +501,7 @@ Example shape:
 {
   "schema_version": "dart-decimate.report.v1",
   "kind": "combined",
-  "tool": "dart-decimate 0.0.86",
+  "tool": "dart-decimate 0.0.87",
   "command": "check",
   "verdict": "fail",
   "summary": {
@@ -612,7 +612,7 @@ dart-decimate schema --format json | jq .issue_types
 For a complete repository check, including discovered local packages:
 
 ```bash
-pnpm dlx dart-decimate@0.0.86 --strict
+pnpm dlx dart-decimate@0.0.87 --strict
 ```
 
 This runs every enabled check from the repository root, and `--strict` makes
