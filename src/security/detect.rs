@@ -18,6 +18,14 @@ use crate::generated::{is_flutterfire_options_path, is_generated_dart_path};
 mod process_arguments;
 mod weak_randomness;
 
+/// The types of `package:process` whose `run`, `runSync` and `start` start a process.
+const PACKAGE_PROCESS_TYPES: [&str; 2] = ["ProcessManager", "LocalProcessManager"];
+
+#[cfg(test)]
+thread_local! {
+    static TEAROFF_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn detect_in_source(
     path: &Path,
     source: &str,
@@ -659,14 +667,13 @@ fn detect_process_execution(
     let Some(parsed) = parsed else {
         return;
     };
-    let root = parsed.tree().root_node();
-    let parsed_source = parsed.source();
-    visit_named(root, &mut |node| {
+    let tearoffs_possible = source_can_tear_off_a_process_call(parsed.source(), matcher);
+    visit_named(parsed.tree().root_node(), &mut |node| {
         detect_process_call(
             path,
-            root,
-            parsed_source,
+            parsed,
             matcher,
+            tearoffs_possible,
             inherited_imports,
             node,
             result,
@@ -674,11 +681,26 @@ fn detect_process_execution(
     });
 }
 
-fn detect_process_call(
-    path: &Path,
-    root: Node<'_>,
+/// A tear-off resolves only to a value cut from `source`, and that value names a process callee
+/// or a receiver declared or built as a process type. A source with neither name cannot hold one,
+/// so the costly binding lookup is skipped for it.
+fn source_can_tear_off_a_process_call(
     source: &str,
     matcher: &super::catalogue::SecurityMatcher,
+) -> bool {
+    matcher
+        .callees
+        .iter()
+        .map(String::as_str)
+        .chain(PACKAGE_PROCESS_TYPES)
+        .any(|name| source.contains(name))
+}
+
+fn detect_process_call(
+    path: &Path,
+    parsed: &ParsedDart<'_>,
+    matcher: &super::catalogue::SecurityMatcher,
+    tearoffs_possible: bool,
     inherited_imports: Option<&LibraryImportContext>,
     node: Node<'_>,
     result: &mut DetectionResult,
@@ -689,6 +711,7 @@ fn detect_process_call(
     let Some(function_node) = node.child_by_field_name("function") else {
         return;
     };
+    let (root, source) = (parsed.tree().root_node(), parsed.source());
     let Ok(function) = function_node.utf8_text(source.as_bytes()) else {
         return;
     };
@@ -703,15 +726,16 @@ fn detect_process_call(
             resolved_package_process_pattern(root, source, index, function, inherited_imports)
         });
     let Some(pattern) = pattern else {
-        if resolved_process_tearoff_pattern(
-            root,
-            source,
-            index,
-            function,
-            matcher,
-            inherited_imports,
-        )
-        .is_some()
+        if tearoffs_possible
+            && resolved_process_tearoff_pattern(
+                root,
+                source,
+                index,
+                function,
+                matcher,
+                inherited_imports,
+            )
+            .is_some()
         {
             push_process_blind_spot(
                 path,
@@ -855,6 +879,8 @@ fn resolved_process_tearoff_pattern(
     if !is_identifier(function) {
         return None;
     }
+    #[cfg(test)]
+    TEAROFF_LOOKUPS.set(TEAROFF_LOOKUPS.get() + 1);
     let value = lexical_binding_value(root, source, index, function)?.trim();
     let pattern = matcher
         .callees
@@ -1477,19 +1503,17 @@ fn is_package_process_type_reference(
     value: &str,
     inherited_imports: Option<&LibraryImportContext>,
 ) -> bool {
-    ["ProcessManager", "LocalProcessManager"]
-        .into_iter()
-        .any(|type_name| {
-            is_imported_type_reference(
-                root,
-                source,
-                index,
-                value.trim_end_matches('?'),
-                type_name,
-                "package:process/process.dart",
-                inherited_imports,
-            )
-        })
+    PACKAGE_PROCESS_TYPES.into_iter().any(|type_name| {
+        is_imported_type_reference(
+            root,
+            source,
+            index,
+            value.trim_end_matches('?'),
+            type_name,
+            "package:process/process.dart",
+            inherited_imports,
+        )
+    })
 }
 
 fn is_imported_type_reference(
@@ -4006,6 +4030,50 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    fn scan(source: &str) -> DetectionResult {
+        let catalogue =
+            MatcherCatalogue::parse().unwrap_or_else(|error| panic!("catalogue: {error:?}"));
+        detect_in_source(Path::new("lib/main.dart"), source, &catalogue, None)
+    }
+
+    #[test]
+    fn a_file_that_names_no_process_api_has_no_tear_off_looked_up() {
+        let source = format!("void run() {{\n{}}}\n", "  step();\n".repeat(50));
+        TEAROFF_LOOKUPS.set(0);
+        let found = scan(&source);
+        assert_eq!(TEAROFF_LOOKUPS.get(), 0);
+        assert!(found.blind_spots.is_empty(), "{:?}", found.blind_spots);
+    }
+
+    #[test]
+    fn a_tear_off_of_a_process_manager_parameter_or_mixin_field_is_still_reported() {
+        for source in [
+            r"import 'package:process/process.dart';
+void invoke(ProcessManager manager, List<Object> command) {
+  final launch = manager.run;
+  launch(command);
+}
+",
+            r"import 'package:process/process.dart';
+mixin Runs {
+  final manager = const LocalProcessManager();
+  void invoke(List<Object> command) {
+    final launch = manager.start;
+    launch(command);
+  }
+}
+",
+        ] {
+            let found = scan(source);
+            assert_eq!(
+                found.blind_spots.len(),
+                1,
+                "{source}{:?}",
+                found.blind_spots
+            );
+        }
+    }
 
     #[test]
     fn the_security_scan_parses_a_source_once() {
