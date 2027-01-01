@@ -1,3 +1,4 @@
+use crate::tree_walk::visit_named;
 use std::collections::{BTreeMap, BTreeSet};
 
 use tree_sitter::Node;
@@ -666,14 +667,6 @@ fn simple_type_name(text: &str) -> String {
     let text = text.trim_end_matches('?');
     let text = text.split('<').next().unwrap_or(text).trim();
     text.rsplit('.').next().unwrap_or(text).to_owned()
-}
-
-fn visit_named(node: Node<'_>, visitor: &mut impl FnMut(Node<'_>)) {
-    visitor(node);
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        visit_named(child, visitor);
-    }
 }
 
 fn same_node(left: Node<'_>, right: Node<'_>) -> bool {

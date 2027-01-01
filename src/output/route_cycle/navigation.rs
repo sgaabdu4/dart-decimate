@@ -1,3 +1,4 @@
+use crate::tree_walk::visit_named;
 use tree_sitter::Node;
 
 use super::{
@@ -1397,14 +1398,6 @@ fn lexical_declaration_node(kind: &str) -> bool {
         kind,
         "local_variable_declaration" | "pattern_variable_declaration"
     )
-}
-
-fn visit_named(node: Node<'_>, visitor: &mut impl FnMut(Node<'_>)) {
-    visitor(node);
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        visit_named(child, visitor);
-    }
 }
 
 fn same_node(left: Node<'_>, right: Node<'_>) -> bool {

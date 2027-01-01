@@ -1,3 +1,4 @@
+use crate::tree_walk::visit_named;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -1704,14 +1705,6 @@ fn import_prefix_declares_name(root: Node<'_>, source: &str, name: &str) -> bool
         }
     });
     found
-}
-
-fn visit_named(node: Node<'_>, visit: &mut impl FnMut(Node<'_>)) {
-    visit(node);
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        visit_named(child, visit);
-    }
 }
 
 fn collect_named_descendants<'tree>(node: Node<'tree>, kind: &str, nodes: &mut Vec<Node<'tree>>) {

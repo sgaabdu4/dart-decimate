@@ -1,3 +1,4 @@
+use crate::tree_walk::visit_named;
 use std::collections::BTreeSet;
 
 use tree_sitter::Node;
@@ -843,14 +844,6 @@ fn field_text(node: Node<'_>, field: &str, source: &str) -> Option<String> {
     node.child_by_field_name(field)
         .and_then(|child| child.utf8_text(source.as_bytes()).ok())
         .map(str::to_owned)
-}
-
-fn visit_named(node: Node<'_>, visitor: &mut impl FnMut(Node<'_>)) {
-    visitor(node);
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        visit_named(child, visitor);
-    }
 }
 
 fn identifier_before_equals(text: &str) -> Option<String> {

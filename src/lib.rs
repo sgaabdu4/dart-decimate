@@ -48,6 +48,7 @@ pub(crate) mod security_gate;
 pub mod semantic;
 pub mod symbols;
 pub mod trace;
+mod tree_walk;
 pub mod unsupported;
 pub mod widgets;
 pub mod workspace_scope;
