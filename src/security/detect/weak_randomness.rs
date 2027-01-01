@@ -4,7 +4,7 @@ use std::path::Path;
 use tree_sitter::Node;
 
 use super::{blind_spot, detected, is_identifier_byte, line_at, match_indices, segment_indices};
-use crate::dart_parser::parse_dart_source_lossy;
+use crate::dart_parser::ParsedDart;
 use crate::security::catalogue::MatcherCatalogue;
 use crate::security::{
     DetectionResult, SecurityBlindSpotReason, SecurityCategory, SecurityConfidence,
@@ -47,6 +47,7 @@ const SECURITY_CODE_PREFIXES: [&str; 17] = [
 pub(super) fn detect(
     path: &Path,
     source: &str,
+    parsed: Option<&ParsedDart<'_>>,
     catalogue: &MatcherCatalogue,
     result: &mut DetectionResult,
 ) {
@@ -56,7 +57,7 @@ pub(super) fn detect(
     {
         return;
     }
-    let Ok(parsed) = parse_dart_source_lossy(path, source) else {
+    let Some(parsed) = parsed else {
         return;
     };
     let root = parsed.tree().root_node();

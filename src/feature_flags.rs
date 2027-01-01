@@ -1,3 +1,4 @@
+use crate::comment_marks::CommentMarks;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -360,12 +361,13 @@ fn detected(path: &Path, source: &str, index: usize, spec: DetectionSpec<'_>) ->
 }
 
 fn string_args_for_pattern(source: &str, pattern: &str) -> Vec<(usize, String)> {
+    let comments = CommentMarks::new(source);
     let mut matches = Vec::new();
     let mut offset = 0;
     while let Some(relative) = source[offset..].find(pattern) {
         let index = offset + relative;
         offset = index + pattern.len();
-        if is_comment_match(source, index) {
+        if comments.covers(index) {
             continue;
         }
         if let Some((name, _literal_index)) = first_string_literal(source, offset) {
@@ -405,18 +407,6 @@ fn first_string_literal(source: &str, mut index: usize) -> Option<(String, usize
         index += 1;
     }
     None
-}
-
-fn is_comment_match(source: &str, index: usize) -> bool {
-    let line_start = source[..index]
-        .rfind('\n')
-        .map_or(0, |position| position + 1);
-    if source[line_start..index].contains("//") {
-        return true;
-    }
-    let last_block_open = source[..index].rfind("/*");
-    let last_block_close = source[..index].rfind("*/");
-    last_block_open.is_some_and(|open| last_block_close.is_none_or(|close| open > close))
 }
 
 fn location_for_index(source: &str, index: usize) -> Location {

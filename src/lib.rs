@@ -10,6 +10,7 @@ pub mod boundaries;
 pub(crate) mod changed_scope;
 pub mod ci_template;
 pub mod cli;
+pub(crate) mod comment_marks;
 pub mod config;
 pub mod coverage;
 pub(crate) mod dart_parser;
