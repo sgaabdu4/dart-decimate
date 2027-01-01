@@ -1,4 +1,3 @@
-use crate::tree_walk::visit_named;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -574,17 +573,6 @@ pub(super) fn simple_type_name(text: &str) -> String {
     text.rsplit('.').next().unwrap_or(text).to_owned()
 }
 
-fn has_ancestor_kind(node: Node<'_>, kinds: &[&str]) -> bool {
-    let mut parent = node.parent();
-    while let Some(ancestor) = parent {
-        if kinds.contains(&ancestor.kind()) {
-            return true;
-        }
-        parent = ancestor.parent();
-    }
-    false
-}
-
 fn is_test_path(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -596,5 +584,7 @@ fn is_test_path(path: &Path) -> bool {
         })
 }
 
+#[cfg(test)]
+mod parent_lookup_tests;
 #[cfg(test)]
 mod tests;

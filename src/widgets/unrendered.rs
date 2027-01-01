@@ -4,14 +4,15 @@ use std::path::{Path, PathBuf};
 use tree_sitter::Node;
 
 use crate::graph::normalize_against;
+use crate::tree_walk::{has_ancestor_kind, visit_named_with_ancestors};
 use crate::{DartCombinatorKind, DependencyKind, ScannedProject, TopLevelDeclaration};
 
 #[cfg(test)]
 use super::parse_tree;
 use super::resolution::{ClassKey, DeclarationResolver};
 use super::{
-    UnrenderedWidgetClass, WidgetFileFacts, has_ancestor_kind, inheritance::class_superclasses,
-    simple_type_name, visit_named, widget_kind,
+    UnrenderedWidgetClass, WidgetFileFacts, inheritance::class_superclasses, simple_type_name,
+    widget_kind,
 };
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -156,14 +157,14 @@ fn is_abstract_class(class: Node<'_>, source: &str) -> bool {
 
 fn object_constructor_names(root: Node<'_>, source: &str) -> Vec<String> {
     let mut constructors = Vec::new();
-    visit_named(root, &mut |node| {
-        if is_object_constructor(node) && !has_ancestor_kind(node, &["annotation"]) {
+    visit_named_with_ancestors(root, &mut |node, ancestors| {
+        if is_object_constructor(node) && !has_ancestor_kind(ancestors, &["annotation"]) {
             if let Some(constructor) = constructor_type_name(node, source)
                 && !constructor_name_candidates(&constructor).is_empty()
             {
                 constructors.push(constructor);
             }
-        } else if is_arrow_body_constructor_identifier(node, source)
+        } else if is_arrow_body_constructor_identifier(node, ancestors, source)
             && let Ok(constructor) = node.utf8_text(source.as_bytes())
         {
             constructors.push(constructor.to_owned());
@@ -174,7 +175,7 @@ fn object_constructor_names(root: Node<'_>, source: &str) -> Vec<String> {
 
 fn contextual_constructor_names(root: Node<'_>, source: &str) -> Vec<ContextualConstructor> {
     let mut constructors = Vec::new();
-    visit_named(root, &mut |node| {
+    visit_named_with_ancestors(root, &mut |node, ancestors| {
         if node.kind() == "named_argument" && contains_dot_new(node, source) {
             let Some(argument) = node.named_child(0).and_then(|label| {
                 label
@@ -184,7 +185,8 @@ fn contextual_constructor_names(root: Node<'_>, source: &str) -> Vec<ContextualC
             }) else {
                 return;
             };
-            let Some(call) = node.parent().and_then(|arguments| arguments.parent()) else {
+            // The call is the parent of the argument list.
+            let Some(&call) = ancestors.iter().rev().nth(1) else {
                 return;
             };
             if let Some(owner_constructor) = constructor_type_name(call, source) {
@@ -549,10 +551,14 @@ fn matching_enclosed_end(text: &str, open: char, close: char) -> Option<usize> {
     None
 }
 
-fn is_arrow_body_constructor_identifier(node: Node<'_>, source: &str) -> bool {
+fn is_arrow_body_constructor_identifier(
+    node: Node<'_>,
+    ancestors: &[Node<'_>],
+    source: &str,
+) -> bool {
     if !matches!(node.kind(), "identifier" | "type_identifier")
-        || node
-            .parent()
+        || ancestors
+            .last()
             .is_none_or(|parent| parent.kind() != "function_expression_body")
     {
         return false;

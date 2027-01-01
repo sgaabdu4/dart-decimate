@@ -1,4 +1,4 @@
-use crate::tree_walk::visit_named;
+use crate::tree_walk::{has_ancestor_kind, upward, visit_named, visit_named_with_ancestors};
 use std::collections::BTreeSet;
 
 use tree_sitter::Node;
@@ -20,11 +20,11 @@ pub(super) struct WidgetMemberRead {
 
 pub(super) fn widget_body_uses_param(body: Node<'_>, name: &str, source: &str) -> bool {
     let mut found = false;
-    visit_named(body, &mut |node| {
+    visit_named_with_ancestors(body, &mut |node, ancestors| {
         if !found && is_this_member_access(node, name, source) {
             found = true;
         }
-        if !found && is_body_identifier_use(node, name, source) {
+        if !found && is_body_identifier_use(node, ancestors, name, source) {
             found = true;
         }
     });
@@ -33,7 +33,7 @@ pub(super) fn widget_body_uses_param(body: Node<'_>, name: &str, source: &str) -
 
 pub(super) fn widget_body_member_reads(body: Node<'_>, source: &str) -> BTreeSet<WidgetMemberRead> {
     let mut reads = BTreeSet::new();
-    visit_named(body, &mut |node| {
+    visit_named_with_ancestors(body, &mut |node, ancestors| {
         if let Some(name) = receiver_member_name(node, &["super"], source) {
             reads.insert(WidgetMemberRead {
                 name,
@@ -46,7 +46,7 @@ pub(super) fn widget_body_member_reads(body: Node<'_>, source: &str) -> BTreeSet
             });
         } else if matches!(node.kind(), "identifier" | "identifier_dollar_escaped")
             && let Ok(name) = node.utf8_text(source.as_bytes())
-            && is_body_identifier_use(node, name, source)
+            && is_body_identifier_use(node, ancestors, name, source)
         {
             reads.insert(WidgetMemberRead {
                 name: name.to_owned(),
@@ -57,29 +57,34 @@ pub(super) fn widget_body_member_reads(body: Node<'_>, source: &str) -> BTreeSet
     reads
 }
 
-fn is_body_identifier_use(node: Node<'_>, name: &str, source: &str) -> bool {
+fn is_body_identifier_use(
+    node: Node<'_>,
+    ancestors: &[Node<'_>],
+    name: &str,
+    source: &str,
+) -> bool {
     if !matches!(node.kind(), "identifier" | "identifier_dollar_escaped") {
         return false;
     }
     if node.utf8_text(source.as_bytes()).ok() != Some(name) {
         return false;
     }
-    if has_ancestor_kind(node, BODY_USAGE_SKIP_ANCESTORS) {
+    if has_ancestor_kind(ancestors, BODY_USAGE_SKIP_ANCESTORS) {
         return false;
     }
-    let Some(parent) = node.parent() else {
+    let Some((&parent, above_parent)) = ancestors.split_last() else {
         return true;
     };
     if parent.kind() == "label" || name_field_of(parent, node) {
         return false;
     }
-    if property_field_of(parent, node) || has_ancestor_kind(node, PATTERN_ANCESTORS) {
+    if property_field_of(parent, node) || has_ancestor_kind(ancestors, PATTERN_ANCESTORS) {
         return false;
     }
-    if parent.kind() == "identifier_list" && has_ancestor_kind(parent, &["declaration"]) {
+    if parent.kind() == "identifier_list" && has_ancestor_kind(above_parent, &["declaration"]) {
         return false;
     }
-    !direct_identifier_shadowed(node, name, source)
+    !direct_identifier_shadowed(node, ancestors, name, source)
 }
 
 const BODY_USAGE_SKIP_ANCESTORS: &[&str] = &[
@@ -111,15 +116,21 @@ const PATTERN_ANCESTORS: &[&str] = &[
 
 pub(super) fn state_body_uses_param(body: Node<'_>, name: &str, source: &str) -> bool {
     let mut found = false;
-    visit_named(body, &mut |node| {
-        if !found && is_widget_member_access(body, node, name, source) {
+    visit_named_with_ancestors(body, &mut |node, ancestors| {
+        if !found && is_widget_member_access(body, node, ancestors, name, source) {
             found = true;
         }
     });
     found
 }
 
-fn is_widget_member_access(body: Node<'_>, node: Node<'_>, name: &str, source: &str) -> bool {
+fn is_widget_member_access(
+    body: Node<'_>,
+    node: Node<'_>,
+    ancestors: &[Node<'_>],
+    name: &str,
+    source: &str,
+) -> bool {
     if !matches!(
         node.kind(),
         "member_expression" | "null_aware_member_expression" | "assignable_expression"
@@ -135,15 +146,22 @@ fn is_widget_member_access(body: Node<'_>, node: Node<'_>, name: &str, source: &
     let Some(object) = node.child_by_field_name("object") else {
         return false;
     };
-    let object = state_member_receiver(object).unwrap_or(object);
-    let Some(object_name @ ("widget" | "oldWidget")) = object.utf8_text(source.as_bytes()).ok()
+    let closure = state_member_receiver(object);
+    let receiver = closure.map_or(object, |(_, receiver)| receiver);
+    let Some(object_name @ ("widget" | "oldWidget")) = receiver.utf8_text(source.as_bytes()).ok()
     else {
         return false;
     };
-    state_root_receiver_available(body, object, object_name, source)
+    let mut receiver_ancestors = ancestors.to_vec();
+    receiver_ancestors.push(node);
+    if let Some((closure_body, _)) = closure {
+        receiver_ancestors.extend([object, closure_body]);
+    }
+    state_root_receiver_available(body, receiver, &receiver_ancestors, object_name, source)
 }
 
-fn state_member_receiver(object: Node<'_>) -> Option<Node<'_>> {
+/// The body of a closure receiver and the name inside it.
+fn state_member_receiver(object: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
     if object.kind() != "function_expression" {
         return None;
     }
@@ -153,18 +171,19 @@ fn state_member_receiver(object: Node<'_>) -> Option<Node<'_>> {
         return None;
     }
     let receiver = body.named_child(0)?;
-    matches!(receiver.kind(), "identifier" | "identifier_dollar_escaped").then_some(receiver)
+    matches!(receiver.kind(), "identifier" | "identifier_dollar_escaped")
+        .then_some((body, receiver))
 }
 
 fn state_root_receiver_available(
     boundary: Node<'_>,
     node: Node<'_>,
+    ancestors: &[Node<'_>],
     name: &str,
     source: &str,
 ) -> bool {
     let mut child = node;
-    let mut parent = node.parent();
-    while let Some(ancestor) = parent {
+    for &ancestor in ancestors.iter().rev() {
         if same_node(ancestor, boundary) {
             return true;
         }
@@ -180,7 +199,6 @@ fn state_root_receiver_available(
             return false;
         }
         child = ancestor;
-        parent = ancestor.parent();
     }
     true
 }
@@ -245,22 +263,29 @@ pub(super) fn direct_identifier_shadowed_before(
     name: &str,
     source: &str,
 ) -> bool {
-    identifier_shadowed_until(Some(boundary), node, name, source)
+    identifier_shadowed_until(Some(boundary), node, upward(node), name, source)
 }
 
-fn direct_identifier_shadowed(node: Node<'_>, name: &str, source: &str) -> bool {
-    identifier_shadowed_until(None, node, name, source)
-}
-
-fn identifier_shadowed_until(
-    boundary: Option<Node<'_>>,
+fn direct_identifier_shadowed(
     node: Node<'_>,
+    ancestors: &[Node<'_>],
+    name: &str,
+    source: &str,
+) -> bool {
+    identifier_shadowed_until(None, node, ancestors.iter().rev().copied(), name, source)
+}
+
+/// Whether a binding between `node` and `boundary` takes `name`. `ancestors`
+/// runs from the parent of `node` upwards.
+fn identifier_shadowed_until<'tree>(
+    boundary: Option<Node<'_>>,
+    node: Node<'tree>,
+    ancestors: impl Iterator<Item = Node<'tree>>,
     name: &str,
     source: &str,
 ) -> bool {
     let mut child = node;
-    let mut parent = node.parent();
-    while let Some(ancestor) = parent {
+    for ancestor in ancestors {
         if boundary.is_some_and(|boundary| same_node(ancestor, boundary)) {
             return false;
         }
@@ -273,7 +298,6 @@ fn identifier_shadowed_until(
             return true;
         }
         child = ancestor;
-        parent = ancestor.parent();
     }
     false
 }
@@ -673,17 +697,6 @@ fn property_field_of(parent: Node<'_>, child: Node<'_>) -> bool {
     parent
         .children_by_field_name("property", &mut cursor)
         .any(|field| same_node(field, child))
-}
-
-fn has_ancestor_kind(node: Node<'_>, kinds: &[&str]) -> bool {
-    let mut parent = node.parent();
-    while let Some(ancestor) = parent {
-        if kinds.contains(&ancestor.kind()) {
-            return true;
-        }
-        parent = ancestor.parent();
-    }
-    false
 }
 
 fn same_node(left: Node<'_>, right: Node<'_>) -> bool {
