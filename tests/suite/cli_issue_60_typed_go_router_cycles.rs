@@ -1,12 +1,10 @@
-use crate::common;
-
 use std::fs;
 
 use dart_decimate::cli::run_from;
 use serde_json::Value;
 use tempfile::TempDir;
 
-const MIXED_ROUTING_RULE: &str = "dart-decimate/mixed-go-router-style";
+pub(crate) const MIXED_ROUTING_RULE: &str = "dart-decimate/mixed-go-router-style";
 
 #[test]
 fn check_reports_raw_context_navigation_after_typed_route_adoption()
@@ -843,58 +841,7 @@ void open(BuildContext context) {
     Ok(())
 }
 
-#[test]
-fn audit_reports_new_raw_navigation_against_existing_typed_routes()
--> Result<(), Box<dyn std::error::Error>> {
-    let fixture = typed_fixture()?;
-    git_commit_all(&fixture)?;
-    write(
-        &fixture,
-        "lib/navigation.dart",
-        r"import 'package:flutter/widgets.dart';
-import 'package:go_router/go_router.dart';
-void open(BuildContext context) => context.go('/legacy');
-",
-    )?;
-
-    let (code, json) = run_audit_json(&fixture)?;
-
-    assert_eq!(code, 1);
-    assert_eq!(json["command"], "audit");
-    assert_eq!(
-        finding(&json, MIXED_ROUTING_RULE)["path"],
-        "lib/navigation.dart"
-    );
-    Ok(())
-}
-
-#[test]
-fn check_mixed_fingerprint_is_independent_of_checkout_path()
--> Result<(), Box<dyn std::error::Error>> {
-    let first = typed_fixture()?;
-    let second = typed_fixture()?;
-    for fixture in [&first, &second] {
-        write(
-            fixture,
-            "lib/navigation.dart",
-            r"import 'package:flutter/widgets.dart';
-import 'package:go_router/go_router.dart';
-void open(BuildContext context) => context.go('/legacy');
-",
-        )?;
-    }
-
-    let (_, first_json) = run_json(&first, "check")?;
-    let (_, second_json) = run_json(&second, "check")?;
-
-    assert_eq!(
-        finding(&first_json, MIXED_ROUTING_RULE)["fingerprint"],
-        finding(&second_json, MIXED_ROUTING_RULE)["fingerprint"]
-    );
-    Ok(())
-}
-
-fn typed_fixture() -> Result<TempDir, Box<dyn std::error::Error>> {
+pub(crate) fn typed_fixture() -> Result<TempDir, Box<dyn std::error::Error>> {
     let fixture = tempfile::tempdir()?;
     write(
         &fixture,
@@ -913,7 +860,10 @@ class HomeRoute extends GoRouteData {}
     Ok(fixture)
 }
 
-fn run_json(fixture: &TempDir, command: &str) -> Result<(i32, Value), Box<dyn std::error::Error>> {
+pub(crate) fn run_json(
+    fixture: &TempDir,
+    command: &str,
+) -> Result<(i32, Value), Box<dyn std::error::Error>> {
     let mut output = Vec::new();
     let code = run_from(
         [
@@ -922,23 +872,6 @@ fn run_json(fixture: &TempDir, command: &str) -> Result<(i32, Value), Box<dyn st
             fixture.path().to_str().unwrap_or("."),
             "--format",
             "json",
-        ],
-        &mut output,
-    )?;
-    Ok((code, serde_json::from_slice(&output)?))
-}
-
-fn run_audit_json(fixture: &TempDir) -> Result<(i32, Value), Box<dyn std::error::Error>> {
-    let mut output = Vec::new();
-    let code = run_from(
-        [
-            "dart-decimate",
-            "audit",
-            fixture.path().to_str().unwrap_or("."),
-            "--format",
-            "json",
-            "--base",
-            "HEAD",
         ],
         &mut output,
     )?;
@@ -965,7 +898,7 @@ fn assert_target_count(findings: &[&Value], target: &str, expected: usize) {
     );
 }
 
-fn finding<'json>(json: &'json Value, rule_id: &str) -> &'json Value {
+pub(crate) fn finding<'json>(json: &'json Value, rule_id: &str) -> &'json Value {
     json["findings"]
         .as_array()
         .into_iter()
@@ -986,28 +919,10 @@ fn assert_no_finding(json: &Value, rule_id: &str) {
     );
 }
 
-fn write(fixture: &TempDir, path: &str, source: &str) -> Result<(), std::io::Error> {
+pub(crate) fn write(fixture: &TempDir, path: &str, source: &str) -> Result<(), std::io::Error> {
     let path = fixture.path().join(path);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     fs::write(path, source)
-}
-
-fn git_commit_all(fixture: &TempDir) -> Result<(), Box<dyn std::error::Error>> {
-    for args in [
-        vec!["init", "-q"],
-        vec!["config", "user.email", "tests@example.com"],
-        vec!["config", "user.name", "Tests"],
-        vec!["config", "commit.gpgsign", "false"],
-        vec!["add", "."],
-        vec!["commit", "-q", "-m", "baseline"],
-    ] {
-        let status = common::isolated_git_command()
-            .args(args)
-            .current_dir(fixture.path())
-            .status()?;
-        assert!(status.success(), "git fixture command failed");
-    }
-    Ok(())
 }
