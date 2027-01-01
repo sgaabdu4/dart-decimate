@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "outcome": "A check costs less CPU and reports exactly what it did: the widget walks carry each node's ancestors along instead of asking the parser, which starts at the root each time.",
+  "scope": "A new shared src/tree_walk.rs holds the one walk over named nodes, which nine files each had a copy of, and a walk that carries ancestors. The hot ancestor loops of src/widgets/reads.rs and src/widgets/unrendered.rs read that chain. No finding, order or output changes, and no version change.",
+  "undo": "Revert the commits of this change. Nothing outside Git changes.",
+  "flow": [
+    "flowchart LR\n  walk[Walk visits a node] --> ask[Ask the parser for each parent from the root]",
+    "flowchart LR\n  walk[Walk visits a node] --> chain[Read the ancestors the walk carries]"
+  ],
+  "criteria": [
+    {
+      "id": "same-ancestors",
+      "text": "Each node is handed the ancestors the parser names for it.",
+      "proof": {
+        "kind": "test",
+        "file": "src/tree_walk/tests.rs",
+        "test": "carried_ancestors_match_the_parser_for_every_node"
+      }
+    },
+    {
+      "id": "few-lookups",
+      "text": "A deep widget file is read without asking the parser for parents node by node.",
+      "proof": {
+        "kind": "test",
+        "file": "src/widgets/parent_lookup_tests.rs",
+        "test": "a_deep_widget_is_read_without_asking_for_parents_node_by_node"
+      }
+    }
+  ]
+}
