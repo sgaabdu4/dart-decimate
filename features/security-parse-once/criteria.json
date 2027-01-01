@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A check costs less CPU and reports exactly what it did: the security scan parses each file once, and the comment test of the text scans no longer searches the text back to its start at each match.",
+  "scope": "src/security/detect.rs, src/security/detect/weak_randomness.rs, src/feature_flags.rs and a new shared src/comment_marks.rs. No finding, order or output changes. The version goes to 0.0.87. Measured on 134 calls of 69 real checks, old and new on the same input: identical output in all, CPU 389 s to 277 s, check 301 s to 196 s, peak memory the same.",
+  "undo": "Revert the merge commit and release a higher version. Published versions stay on npm.",
+  "criteria": [
+    {
+      "id": "parse-once",
+      "text": "The security scan parses a source once, though four detectors read its tree.",
+      "proof": {
+        "kind": "test",
+        "file": "src/security/detect.rs",
+        "test": "the_security_scan_parses_a_source_once"
+      }
+    },
+    {
+      "id": "comment-same",
+      "text": "Each place is judged in or out of a comment exactly as the search back from it judged it.",
+      "proof": {
+        "kind": "test",
+        "file": "src/comment_marks.rs",
+        "test": "each_place_is_judged_as_the_search_back_judged_it"
+      }
+    }
+  ]
+}
