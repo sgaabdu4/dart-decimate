@@ -45,3 +45,32 @@ class Label extends StatelessWidget {{
     assert!(lookups < 100, "{lookups} parent lookups");
     Ok(())
 }
+
+#[test]
+fn widget_code_never_asks_the_parser_for_a_parent_directly() -> Result<(), Box<dyn Error>> {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![source_root.join("widgets.rs")];
+    for entry in std::fs::read_dir(source_root.join("widgets"))? {
+        files.push(entry?.path());
+    }
+
+    let mut direct = Vec::new();
+    for file in files {
+        let name = file.file_name().and_then(std::ffi::OsStr::to_str);
+        if name.is_some_and(|name| name == "tests.rs" || name.ends_with("_tests.rs")) {
+            continue;
+        }
+        for (index, line) in std::fs::read_to_string(&file)?.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or_default();
+            if code.contains(".parent()") || code.contains("Node::parent") {
+                direct.push(format!("{}:{}", file.display(), index + 1));
+            }
+        }
+    }
+
+    assert!(
+        direct.is_empty(),
+        "use tree_walk::parent, which is counted: {direct:#?}"
+    );
+    Ok(())
+}
