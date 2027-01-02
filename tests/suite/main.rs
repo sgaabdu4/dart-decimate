@@ -1,6 +1,7 @@
 mod ci_version_gate;
 mod cli_action_contract;
 mod cli_audit;
+mod cli_audit_base_comparison;
 mod cli_augment;
 mod cli_baseline;
 mod cli_boundaries;
