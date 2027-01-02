@@ -1,4 +1,4 @@
 [
-  {"rule":"js-format format","first":2,"counted":2},
-  {"rule":"own-rules file-length","first":16,"counted":2}
+  {"rule":"js-format format","first":2,"counted":3},
+  {"rule":"own-rules file-length","first":16,"counted":3}
 ]
