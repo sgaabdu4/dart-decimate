@@ -20,7 +20,7 @@ pub(super) struct ProjectClassFact {
 }
 
 pub(super) fn inherited_param_uses_across_files(
-    files: &[WidgetFileFacts],
+    files: &[&WidgetFileFacts],
     resolver: &DeclarationResolver,
 ) -> BTreeSet<(PathBuf, String, String)> {
     let facts = files
@@ -39,7 +39,7 @@ pub(super) fn inherited_param_uses_across_files(
 }
 
 pub(super) fn flutter_framework_classes_across_files(
-    files: &[WidgetFileFacts],
+    files: &[&WidgetFileFacts],
     resolver: &DeclarationResolver,
 ) -> BTreeSet<(PathBuf, String)> {
     let facts = files
