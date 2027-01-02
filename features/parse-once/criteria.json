@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "outcome": "A check costs less CPU and reports exactly what it did: health, security and widgets read one parse of each file, and the binding lookup for a process tear-off runs only in a file that names a process API.",
+  "scope": "src/file_pass.rs is new and reads the files for health, security and widgets. src/cli/analyze.rs runs it once, then finishes each analysis over the project. The standalone health, security and widget analyses keep one parse per file. No finding, order or output changes, and no version change.",
+  "undo": "Revert the commits of this change. Nothing outside Git changes.",
+  "flow": [
+    "flowchart LR\n  file[Dart file] --> health[Health<br/>parses it]\n  file --> security[Security<br/>parses it]\n  file --> widgets[Widgets<br/>parses it]",
+    "flowchart LR\n  file[Dart file] --> pass[Parsed once]\n  pass --> health[Health]\n  pass --> security[Security]\n  pass --> widgets[Widgets]"
+  ],
+  "criteria": [
+    {
+      "id": "one-parse",
+      "text": "A check parses each file once after the scan for health, security and widgets.",
+      "proof": {
+        "kind": "test",
+        "file": "src/cli/tests.rs",
+        "test": "a_check_parses_each_file_once"
+      }
+    },
+    {
+      "id": "same-tree",
+      "text": "A strict reader takes the shared parse only where its own strict parse would give the same tree, and rejects the rest.",
+      "proof": {
+        "kind": "test",
+        "file": "src/dart_parser.rs",
+        "test": "lossy_parse_with_strict_verdict_matches_strict_parse"
+      }
+    },
+    {
+      "id": "lookup-skipped",
+      "text": "A file that names no process API has no tear-off looked up.",
+      "proof": {
+        "kind": "test",
+        "file": "src/security/detect.rs",
+        "test": "a_file_that_names_no_process_api_has_no_tear_off_looked_up"
+      }
+    },
+    {
+      "id": "tear-off-kept",
+      "text": "A tear-off of a process manager parameter or mixin field is still reported.",
+      "proof": {
+        "kind": "test",
+        "file": "src/security/detect.rs",
+        "test": "a_tear_off_of_a_process_manager_parameter_or_mixin_field_is_still_reported"
+      }
+    }
+  ]
+}
