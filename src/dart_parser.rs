@@ -140,6 +140,14 @@ pub(crate) fn parse_dart_source_lossy<'source>(
     })
 }
 
+/// Whether [`parse_dart_source_strict`] accepts `source`, whose lossy parse is `parsed`.
+/// An accepted source has the same tree from both parsers, so one lossy parse serves a strict
+/// reader too.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn strict_accepts(parsed: &ParsedDart<'_>, source: &str) -> bool {
+    !has_malformed_concise_constructor(source) && !parsed.tree().root_node().has_error()
+}
+
 fn parse_raw(path: &Path, source: &str) -> Result<Tree, DartParseError> {
     #[cfg(test)]
     test_support::record_parse(path);
@@ -1124,7 +1132,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        DartParseError, normalize_modern_dart_compatibility, parse_dart_source_strict, parse_raw,
+        DartParseError, normalize_modern_dart_compatibility, parse_dart_source_lossy,
+        parse_dart_source_strict, parse_raw, strict_accepts,
     };
 
     #[test]
@@ -1474,5 +1483,38 @@ extension type UserId(int value) {
                 Err(DartParseError::Syntax { .. })
             ));
         }
+    }
+
+    #[test]
+    fn lossy_parse_with_strict_verdict_matches_strict_parse()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let path = Path::new("lib/main.dart");
+        let cases = [
+            ("void main() {}\n", true),
+            (
+                "class Child {\n  Child._();\n  factory() => Child._();\n}\n",
+                true,
+            ),
+            ("class Point(final int x);\n", true),
+            ("class Child {\n  new class() {}\n}\n", false),
+            ("void main( {\n", false),
+        ];
+        for (source, accepted) in cases {
+            let lossy = parse_dart_source_lossy(path, source)?;
+            assert_eq!(strict_accepts(&lossy, source), accepted, "{source}");
+            match parse_dart_source_strict(path, source) {
+                Ok(strict) => {
+                    assert!(accepted, "{source}");
+                    assert_eq!(strict.source(), lossy.source());
+                    assert_eq!(strict.is_rebuilt(), lossy.is_rebuilt());
+                    assert_eq!(
+                        strict.tree().root_node().to_sexp(),
+                        lossy.tree().root_node().to_sexp()
+                    );
+                }
+                Err(_) => assert!(!accepted, "{source}"),
+            }
+        }
+        Ok(())
     }
 }
