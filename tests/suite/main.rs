@@ -15,6 +15,7 @@ mod cli_default_command;
 mod cli_dependencies;
 mod cli_dependency_overrides;
 mod cli_dupes;
+mod cli_dupes_package_mirrors;
 mod cli_duplicate_declarations;
 mod cli_error_output;
 mod cli_explain;
