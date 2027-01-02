@@ -1,15 +1,19 @@
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use crate::config::{filter_ignored_dependencies, filter_ignored_dependency_overrides};
+use crate::file_pass::{Readers, read_files};
 use crate::generated::is_generated_dart_path;
+use crate::health::health_report_from_reads;
 use crate::output::{AnalysisResults, ReportCommand};
 use crate::scan::ScannedProject;
+use crate::security::{DetectionResult, SecurityError, SecurityScan};
+use crate::widgets::{widget_paths_read, widget_report_from_reads};
 use crate::{
-    SymbolAnalysisOptions, analyze_dependency_hygiene, analyze_health, analyze_security,
-    analyze_widgets, check_architecture_boundaries, detect_boundary_call_violations,
-    detect_boundary_coverage, detect_cycles, detect_duplicates, detect_feature_flags,
-    detect_policy_violations, detect_re_export_cycles, detect_route_collisions, find_dead_code,
-    load_policy_pack, missing_suppression_reasons_enabled,
+    SymbolAnalysisOptions, analyze_dependency_hygiene, check_architecture_boundaries,
+    detect_boundary_call_violations, detect_boundary_coverage, detect_cycles, detect_duplicates,
+    detect_feature_flags, detect_policy_violations, detect_re_export_cycles,
+    detect_route_collisions, find_dead_code, load_policy_pack, missing_suppression_reasons_enabled,
 };
 
 use super::entry_points::{entry_points_for_check, entry_points_for_dead_code};
@@ -54,7 +58,7 @@ pub(super) fn analyze_project(
             (symbols, (cycles, re_export_cycles)),
             ((boundary_violations, boundary_coverage, boundary_call_violations), policy_violations),
         ),
-        ((dependency_hygiene, duplicates, health), (feature_flags, security, routes, widgets)),
+        ((dependency_hygiene, duplicates), ((feature_flags, routes), (health, security, widgets))),
     ) = rayon::join(
         || analyze_project_graph_and_policy(project, request, dead_code.as_ref(), &policy_packs),
         || analyze_project_quality_and_surfaces(project, request, dead_code.as_ref()),
@@ -281,14 +285,20 @@ type QualityAndSurfaceResults = (
     (
         Result<Option<crate::DependencyHygieneReport>, CliError>,
         Result<Option<crate::DuplicateCodeReport>, CliError>,
-        Result<Option<crate::HealthReport>, CliError>,
     ),
     (
-        Result<Option<crate::FeatureFlagReport>, CliError>,
-        Result<Option<crate::SecurityReport>, CliError>,
-        Option<crate::RouteCollisionReport>,
-        Result<Option<crate::WidgetReport>, CliError>,
+        (
+            Result<Option<crate::FeatureFlagReport>, CliError>,
+            Option<crate::RouteCollisionReport>,
+        ),
+        FileResults,
     ),
+);
+
+type FileResults = (
+    Result<Option<crate::HealthReport>, CliError>,
+    Result<Option<crate::SecurityReport>, CliError>,
+    Result<Option<crate::WidgetReport>, CliError>,
 );
 
 fn analyze_project_graph_and_policy(
@@ -330,35 +340,100 @@ fn analyze_project_quality_and_surfaces(
 ) -> QualityAndSurfaceResults {
     rayon::join(
         || {
-            let (dependency_hygiene, (duplicates, health)) = rayon::join(
+            rayon::join(
                 || analyze_project_dependencies(project, request),
-                || {
-                    rayon::join(
-                        || analyze_project_duplicates(project, request),
-                        || analyze_project_health(project, request),
-                    )
-                },
-            );
-            (dependency_hygiene, duplicates, health)
+                || analyze_project_duplicates(project, request),
+            )
         },
         || {
-            let ((feature_flags, security), (routes, widgets)) = rayon::join(
+            rayon::join(
                 || {
                     rayon::join(
                         || analyze_project_flags(project, request),
-                        || analyze_project_security(project, request, dead_code),
-                    )
-                },
-                || {
-                    rayon::join(
                         || analyze_project_routes(project, request.command),
-                        || analyze_project_widgets(project, request.command, dead_code),
                     )
                 },
-            );
-            (feature_flags, security, routes, widgets)
+                || analyze_project_files(project, request, dead_code),
+            )
         },
     )
+}
+
+/// Which analyses of this command read the files in the shared pass.
+#[derive(Clone, Copy)]
+struct FileAnalyses {
+    health: bool,
+    security: bool,
+    widgets: bool,
+}
+
+fn file_analyses(command: ReportCommand) -> FileAnalyses {
+    let (health, security, widgets) = match command {
+        ReportCommand::Check | ReportCommand::Audit => (true, true, true),
+        ReportCommand::Health => (true, false, false),
+        ReportCommand::Security => (false, true, false),
+        ReportCommand::DeadCode
+        | ReportCommand::Cycles
+        | ReportCommand::Dupes
+        | ReportCommand::Flags => (false, false, false),
+        ReportCommand::TraceFile
+        | ReportCommand::TraceSymbol
+        | ReportCommand::TraceDependency
+        | ReportCommand::TraceClone
+        | ReportCommand::Inspect => unreachable!("trace commands do not use AnalysisResults"),
+    };
+    FileAnalyses {
+        health,
+        security,
+        widgets,
+    }
+}
+
+/// Reads the files once for health, security and widgets, then finishes each over the project.
+fn analyze_project_files(
+    project: &ScannedProject,
+    request: &CommandRequest,
+    dead_code: Option<&crate::DeadCodeReport>,
+) -> FileResults {
+    let analyses = file_analyses(request.command);
+    let scan = analyses.security.then(|| SecurityScan::new(project));
+    let readers = Readers {
+        health: analyses.health,
+        widgets: if analyses.widgets {
+            widget_paths_read(project, dead_code)
+        } else {
+            BTreeSet::new()
+        },
+        security: scan.as_ref().and_then(|scan| scan.as_ref().ok()),
+    };
+    let reads = read_files(project, &readers);
+    let (health, (security, widgets)) = rayon::join(
+        || {
+            analyses
+                .health
+                .then(|| health_report_from_reads(project, &request.health_options, reads.health))
+                .transpose()
+                .map_err(CliError::from)
+        },
+        || {
+            rayon::join(
+                || {
+                    scan.map(|scan| {
+                        finish_security(project, request, dead_code, &scan?, reads.security)
+                    })
+                    .transpose()
+                },
+                || {
+                    analyses
+                        .widgets
+                        .then(|| widget_report_from_reads(project, reads.widgets))
+                        .transpose()
+                        .map_err(CliError::from)
+                },
+            )
+        },
+    );
+    (health, security, widgets)
 }
 
 fn load_project_policy_packs(
@@ -461,27 +536,6 @@ fn analyze_project_duplicates(
     }
 }
 
-fn analyze_project_health(
-    project: &ScannedProject,
-    request: &CommandRequest,
-) -> Result<Option<crate::HealthReport>, CliError> {
-    match request.command {
-        ReportCommand::Check | ReportCommand::Audit | ReportCommand::Health => {
-            Ok(Some(analyze_health(project, &request.health_options)?))
-        }
-        ReportCommand::DeadCode
-        | ReportCommand::Cycles
-        | ReportCommand::Dupes
-        | ReportCommand::Flags
-        | ReportCommand::Security => Ok(None),
-        ReportCommand::TraceFile
-        | ReportCommand::TraceSymbol
-        | ReportCommand::TraceDependency
-        | ReportCommand::TraceClone
-        | ReportCommand::Inspect => unreachable!("trace commands do not use AnalysisResults"),
-    }
-}
-
 fn analyze_project_flags(
     project: &ScannedProject,
     request: &CommandRequest,
@@ -503,39 +557,26 @@ fn analyze_project_flags(
     }
 }
 
-fn analyze_project_security(
+/// `check` and `audit` mark reachability from their dead-code run; `security` runs its own.
+fn finish_security(
     project: &ScannedProject,
     request: &CommandRequest,
     dead_code: Option<&crate::DeadCodeReport>,
-) -> Result<Option<crate::SecurityReport>, CliError> {
-    match request.command {
-        ReportCommand::Check | ReportCommand::Audit => Ok(Some(analyze_security(
-            project,
-            &request.security_options,
-            dead_code,
-        )?)),
-        ReportCommand::Security => {
+    scan: &SecurityScan,
+    reads: Vec<(PathBuf, Result<DetectionResult, SecurityError>)>,
+) -> Result<crate::SecurityReport, CliError> {
+    let own_reachability = (request.command == ReportCommand::Security)
+        .then(|| {
             let entries =
                 entry_points_for_check(project, &request.entry_points, request.entry_point_mode());
-            let reachability =
-                (!entries.is_empty()).then(|| find_project_dead_code(project, entries, request));
-            Ok(Some(analyze_security(
-                project,
-                &request.security_options,
-                reachability.as_ref(),
-            )?))
-        }
-        ReportCommand::DeadCode
-        | ReportCommand::Cycles
-        | ReportCommand::Dupes
-        | ReportCommand::Health
-        | ReportCommand::Flags => Ok(None),
-        ReportCommand::TraceFile
-        | ReportCommand::TraceSymbol
-        | ReportCommand::TraceDependency
-        | ReportCommand::TraceClone
-        | ReportCommand::Inspect => unreachable!("trace commands do not use AnalysisResults"),
-    }
+            (!entries.is_empty()).then(|| find_project_dead_code(project, entries, request))
+        })
+        .flatten();
+    Ok(scan.report(
+        &request.security_options,
+        dead_code.or(own_reachability.as_ref()),
+        reads,
+    )?)
 }
 
 fn analyze_project_routes(
@@ -550,29 +591,6 @@ fn analyze_project_routes(
         | ReportCommand::Health
         | ReportCommand::Flags
         | ReportCommand::Security => None,
-        ReportCommand::TraceFile
-        | ReportCommand::TraceSymbol
-        | ReportCommand::TraceDependency
-        | ReportCommand::TraceClone
-        | ReportCommand::Inspect => unreachable!("trace commands do not use AnalysisResults"),
-    }
-}
-
-fn analyze_project_widgets(
-    project: &ScannedProject,
-    command: ReportCommand,
-    dead_code: Option<&crate::DeadCodeReport>,
-) -> Result<Option<crate::WidgetReport>, CliError> {
-    match command {
-        ReportCommand::Check | ReportCommand::Audit => {
-            Ok(Some(analyze_widgets(project, dead_code)?))
-        }
-        ReportCommand::DeadCode
-        | ReportCommand::Cycles
-        | ReportCommand::Dupes
-        | ReportCommand::Health
-        | ReportCommand::Flags
-        | ReportCommand::Security => Ok(None),
         ReportCommand::TraceFile
         | ReportCommand::TraceSymbol
         | ReportCommand::TraceDependency
