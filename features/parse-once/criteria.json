@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A check costs less CPU and reports exactly what it did: health, security and widgets read one parse of each file, and the binding lookup for a process tear-off runs only in a file that names a process API.",
-  "scope": "src/file_pass.rs is new and reads the files for health, security and widgets. src/cli/analyze.rs runs it once, then finishes each analysis over the project. The standalone health, security and widget analyses keep one parse per file. No finding, order or output changes, and no version change.",
+  "scope": "src/file_pass.rs is new and reads the files for health, security and widgets. src/cli/analyze.rs runs it once, then finishes each analysis over the project. The standalone health, security and widget analyses keep one parse per file. No finding, order or output changes. The version goes to 0.0.88 with the same request.",
   "undo": "Revert the commits of this change. Nothing outside Git changes.",
   "flow": [
     "flowchart LR\n  file[Dart file] --> health[Health<br/>parses it]\n  file --> security[Security<br/>parses it]\n  file --> widgets[Widgets<br/>parses it]",
