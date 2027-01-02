@@ -12,7 +12,7 @@ use super::{
 };
 use crate::Location;
 use crate::comment_marks::CommentMarks;
-use crate::dart_parser::{ParsedDart, parse_dart_source_lossy};
+use crate::dart_parser::ParsedDart;
 use crate::generated::{is_flutterfire_options_path, is_generated_dart_path};
 
 mod process_arguments;
@@ -26,9 +26,11 @@ thread_local! {
     static TEAROFF_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// `parsed` is the lossy parse of `source`, which the caller makes once for every reader.
 pub(super) fn detect_in_source(
     path: &Path,
     source: &str,
+    parsed: Option<&ParsedDart<'_>>,
     catalogue: &MatcherCatalogue,
     inherited_imports: Option<&LibraryImportContext>,
 ) -> DetectionResult {
@@ -36,20 +38,12 @@ pub(super) fn detect_in_source(
     detect_firebase_api_keys(path, source, &mut result.candidates);
     detect_hardcoded_secrets(path, source, &mut result.candidates);
     detect_insecure_transport(path, source, &mut result.candidates);
-    // One parse serves each detector that reads the tree; each parsed the same source again before.
-    let parsed = parse_dart_source_lossy(path, source).ok();
-    detect_tls_bypass(path, source, parsed.as_ref(), catalogue, &mut result);
+    detect_tls_bypass(path, source, parsed, catalogue, &mut result);
     detect_webview_risk(path, source, catalogue, &mut result.candidates);
-    detect_process_execution(
-        path,
-        parsed.as_ref(),
-        catalogue,
-        inherited_imports,
-        &mut result,
-    );
-    detect_raw_sql(path, source, parsed.as_ref(), catalogue, &mut result);
+    detect_process_execution(path, parsed, catalogue, inherited_imports, &mut result);
+    detect_raw_sql(path, source, parsed, catalogue, &mut result);
     detect_plain_secret_storage(path, source, catalogue, &mut result.candidates);
-    weak_randomness::detect(path, source, parsed.as_ref(), catalogue, &mut result);
+    weak_randomness::detect(path, source, parsed, catalogue, &mut result);
     result
 }
 
@@ -4030,11 +4024,14 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::dart_parser::parse_dart_source_lossy;
 
     fn scan(source: &str) -> DetectionResult {
         let catalogue =
             MatcherCatalogue::parse().unwrap_or_else(|error| panic!("catalogue: {error:?}"));
-        detect_in_source(Path::new("lib/main.dart"), source, &catalogue, None)
+        let path = Path::new("lib/main.dart");
+        let parsed = parse_dart_source_lossy(path, source).ok();
+        detect_in_source(path, source, parsed.as_ref(), &catalogue, None)
     }
 
     #[test]
@@ -4089,9 +4086,10 @@ Future<void> run(Database db, String name) async {
 ";
         let catalogue =
             MatcherCatalogue::parse().unwrap_or_else(|error| panic!("catalogue: {error:?}"));
-        let parses = crate::dart_parser::track_parse_count(path);
-        let _found = detect_in_source(path, source, &catalogue, None);
-        assert_eq!(parses.count(), 1, "each detector reads the one tree");
+        let tracked = crate::dart_parser::track_parse_count(path);
+        let parsed = parse_dart_source_lossy(path, source).ok();
+        let _found = detect_in_source(path, source, parsed.as_ref(), &catalogue, None);
+        assert_eq!(tracked.count(), 1, "each detector reads the one tree");
     }
 
     #[test]
