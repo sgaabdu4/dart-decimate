@@ -143,7 +143,6 @@ pub(crate) fn parse_dart_source_lossy<'source>(
 /// Whether [`parse_dart_source_strict`] accepts `source`, whose lossy parse is `parsed`.
 /// An accepted source has the same tree from both parsers, so one lossy parse serves a strict
 /// reader too.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn strict_accepts(parsed: &ParsedDart<'_>, source: &str) -> bool {
     !has_malformed_concise_constructor(source) && !parsed.tree().root_node().has_error()
 }

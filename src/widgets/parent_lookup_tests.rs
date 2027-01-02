@@ -1,7 +1,7 @@
 use std::error::Error;
-use std::fs;
+use std::path::Path;
 
-use super::analyze_file;
+use super::{parse_tree, widget_file_facts};
 use crate::tree_walk::parent_lookups;
 
 #[test]
@@ -28,12 +28,11 @@ class Label extends StatelessWidget {{
         "Padding(child: ".repeat(DEPTH),
         ")".repeat(DEPTH),
     );
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("deep.dart");
-    fs::write(&path, source)?;
+    let path = Path::new("lib/deep.dart");
 
     let before = parent_lookups();
-    let facts = analyze_file(&path)?;
+    let parsed = parse_tree(path, &source)?;
+    let facts = widget_file_facts(path, parsed.tree().root_node(), parsed.source(), true);
     let lookups = parent_lookups() - before;
 
     let unused = facts

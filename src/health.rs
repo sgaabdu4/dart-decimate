@@ -1,9 +1,9 @@
-use std::collections::BTreeSet;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use tree_sitter::Node;
 
+use crate::file_pass::{HealthRead, Readers, read_files};
 use crate::generated::is_generated_dart_path;
 use crate::graph::normalize_against;
 use crate::widgets::WidgetFileFacts;
@@ -42,7 +42,7 @@ pub use types::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FunctionMetrics {
+pub(crate) struct FunctionMetrics {
     pub(super) path: PathBuf,
     pub(super) symbol: String,
     pub(super) kind: ComplexityFunctionKind,
@@ -68,13 +68,53 @@ pub fn analyze_health(
     project: &ScannedProject,
     options: &HealthOptions,
 ) -> Result<HealthReport, HealthError> {
-    let files = read_health_files(project)?;
+    let readers = Readers {
+        health: true,
+        ..Readers::default()
+    };
+    health_report_from_reads(project, options, read_files(project, &readers).health)
+}
+
+/// # Errors
+///
+/// Returns [`HealthError`] for the first file that could not be read or parsed: the measured files
+/// in project order, then the files read for their facts only, by path.
+pub(crate) fn health_report_from_reads(
+    project: &ScannedProject,
+    options: &HealthOptions,
+    reads: Vec<HealthRead>,
+) -> Result<HealthReport, HealthError> {
+    let mut functions = Vec::new();
+    let mut widget_facts = Vec::new();
+    let mut widget_paths = BTreeSet::new();
+    let mut facts_only = BTreeMap::new();
+    let mut analyzed_files = 0;
+    for read in reads {
+        match read {
+            HealthRead::Measured { path, read } => {
+                let (file_functions, facts) = read?;
+                analyzed_files += 1;
+                functions.extend(file_functions);
+                if let Some(facts) = facts
+                    && widget_paths.insert(path)
+                {
+                    widget_facts.push(facts);
+                }
+            }
+            HealthRead::FactsOnly { path, read } => {
+                facts_only.entry(path).or_insert(read);
+            }
+        }
+    }
+    for read in facts_only.into_values() {
+        widget_facts.push(read?);
+    }
     health_report_from_files(
         project,
         options,
-        files.functions,
-        files.analyzed_files,
-        &files.widget_facts.iter().collect::<Vec<_>>(),
+        functions,
+        analyzed_files,
+        &widget_facts.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
     )
 }
 
@@ -165,65 +205,7 @@ fn health_report_from_files(
     })
 }
 
-struct HealthFiles {
-    functions: Vec<FunctionMetrics>,
-    analyzed_files: usize,
-    widget_facts: Vec<WidgetFileFacts>,
-}
-
-fn read_health_files(project: &ScannedProject) -> Result<HealthFiles, HealthError> {
-    let mut functions = Vec::new();
-    let mut widget_facts = Vec::new();
-    let mut widget_paths = crate::widgets::widget_analysis_paths(project, None)
-        .into_iter()
-        .collect::<BTreeSet<_>>();
-    let mut analyzed_files = 0;
-    for file in &project.files {
-        let path = normalize_against(&project.root, &file.path);
-        if !path.starts_with(&project.root) || is_ignored_path(&path) {
-            continue;
-        }
-        analyzed_files += 1;
-        let source = fs::read_to_string(&path).map_err(|source| HealthError::ReadFile {
-            path: path.clone(),
-            source,
-        })?;
-        let parsed = crate::dart_parser::parse_dart_source_lossy(&path, &source)
-            .map_err(health_parse_error)?;
-        let root = parsed.tree().root_node();
-        if widget_paths.remove(&path) {
-            widget_facts.push(crate::widgets::widget_file_facts(
-                &path,
-                root,
-                parsed.source(),
-                false,
-            ));
-        }
-        functions.extend(file_functions(&path, root, parsed.source()));
-    }
-    for path in widget_paths {
-        let source = fs::read_to_string(&path).map_err(|source| HealthError::ReadFile {
-            path: path.clone(),
-            source,
-        })?;
-        let parsed = crate::dart_parser::parse_dart_source_lossy(&path, &source)
-            .map_err(health_parse_error)?;
-        widget_facts.push(crate::widgets::widget_file_facts(
-            &path,
-            parsed.tree().root_node(),
-            parsed.source(),
-            false,
-        ));
-    }
-
-    Ok(HealthFiles {
-        functions,
-        analyzed_files,
-        widget_facts,
-    })
-}
-
-fn health_parse_error(error: crate::dart_parser::DartParseError) -> HealthError {
+pub(crate) fn health_parse_error(error: crate::dart_parser::DartParseError) -> HealthError {
     match error {
         crate::dart_parser::DartParseError::Language(source) => HealthError::Language(source),
         crate::dart_parser::DartParseError::ParseCancelled { path } => {
@@ -323,7 +305,7 @@ fn max_crap_score(findings: &[CrapFinding]) -> usize {
 }
 
 /// The functions of one file, in the order the source names them.
-fn file_functions(path: &Path, root: Node<'_>, source: &str) -> Vec<FunctionMetrics> {
+pub(crate) fn file_functions(path: &Path, root: Node<'_>, source: &str) -> Vec<FunctionMetrics> {
     let mut functions = Vec::new();
     collect_functions(root, source, path, &mut functions);
     functions

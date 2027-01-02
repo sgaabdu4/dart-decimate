@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tree_sitter::Node;
 
+use crate::file_pass::{Readers, read_files};
 use crate::generated::is_generated_dart_path;
 use crate::graph::normalize_against;
 use crate::{DeadCodeReport, Location, ScannedProject};
@@ -152,13 +152,34 @@ pub fn analyze_widgets(
     project: &ScannedProject,
     dead_code: Option<&DeadCodeReport>,
 ) -> Result<WidgetReport, WidgetAnalysisError> {
-    let file_facts = widget_analysis_paths(project, dead_code)
-        .par_iter()
-        .map(|path| analyze_file(path))
-        .collect::<Result<Vec<_>, _>>()?;
+    let readers = Readers {
+        widgets: widget_paths_read(project, dead_code),
+        ..Readers::default()
+    };
+    widget_report_from_reads(project, read_files(project, &readers).widgets)
+}
+
+/// The set of files the widget analysis reads.
+pub(crate) fn widget_paths_read(
+    project: &ScannedProject,
+    dead_code: Option<&DeadCodeReport>,
+) -> BTreeSet<PathBuf> {
+    widget_analysis_paths(project, dead_code)
+        .into_iter()
+        .collect()
+}
+
+/// # Errors
+///
+/// Returns the error of the first file, in project order, that could not be read or parsed.
+pub(crate) fn widget_report_from_reads(
+    project: &ScannedProject,
+    reads: Vec<Result<Arc<WidgetFileFacts>, WidgetAnalysisError>>,
+) -> Result<WidgetReport, WidgetAnalysisError> {
+    let file_facts = reads.into_iter().collect::<Result<Vec<_>, _>>()?;
     Ok(widget_report_from_facts(
         project,
-        &file_facts.iter().collect::<Vec<_>>(),
+        &file_facts.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
     ))
 }
 
@@ -354,21 +375,7 @@ fn sort_lifecycle_findings(findings: &mut FileWidgetFindings) {
         });
 }
 
-fn analyze_file(path: &Path) -> Result<WidgetFileFacts, WidgetAnalysisError> {
-    let source = fs::read_to_string(path).map_err(|source| WidgetAnalysisError::ReadFile {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let parsed = parse_tree(path, &source)?;
-    Ok(widget_file_facts(
-        path,
-        parsed.tree().root_node(),
-        parsed.source(),
-        true,
-    ))
-}
-
-fn parse_tree<'source>(
+pub(crate) fn parse_tree<'source>(
     path: &Path,
     source: &'source str,
 ) -> Result<crate::dart_parser::ParsedDart<'source>, WidgetAnalysisError> {

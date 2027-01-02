@@ -47,7 +47,7 @@ pub(super) fn detect_in_source(
     result
 }
 
-pub(super) fn is_ignored_path(path: &Path) -> bool {
+pub(crate) fn is_ignored_path(path: &Path) -> bool {
     if path.components().any(|component| {
         let value = component.as_os_str().to_string_lossy();
         matches!(value.as_ref(), "test" | "integration_test" | "test_driver")
