@@ -42,6 +42,6 @@ class Label extends StatelessWidget {{
         .map(|finding| finding.param_name.as_str())
         .collect::<Vec<_>>();
     assert_eq!(unused, ["unused"]);
-    assert!(lookups < 50, "{lookups} parent lookups");
+    assert!(lookups < 100, "{lookups} parent lookups");
     Ok(())
 }

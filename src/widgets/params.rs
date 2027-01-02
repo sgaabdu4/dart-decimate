@@ -6,6 +6,7 @@ use super::patterns::overriding_field_names;
 use super::reads::direct_identifier_shadowed_before;
 use crate::Location;
 use crate::extract::{declaring_parameters, primary_constructor};
+use crate::tree_walk;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WidgetParamCandidate {
@@ -176,7 +177,7 @@ fn constructor_owner(signature: Node<'_>, source: &str) -> Option<String> {
 }
 
 fn is_named_parameter(param: Node<'_>, signature: Node<'_>, source: &str) -> bool {
-    let mut parent = param.parent();
+    let mut parent = tree_walk::parent(param);
     while let Some(node) = parent {
         if same_node(node, signature) {
             return false;
@@ -186,7 +187,7 @@ fn is_named_parameter(param: Node<'_>, signature: Node<'_>, source: &str) -> boo
                 .utf8_text(source.as_bytes())
                 .is_ok_and(|text| text.trim_start().starts_with('{'));
         }
-        parent = node.parent();
+        parent = tree_walk::parent(node);
     }
     false
 }
@@ -276,7 +277,7 @@ fn initialized_field_from_param(
 }
 
 fn initializer_value_uses_param(node: Node<'_>, name: &str, source: &str) -> bool {
-    let boundary = node.parent().unwrap_or(node);
+    let boundary = tree_walk::parent(node).unwrap_or(node);
     initializer_node_uses_param(boundary, node, name, source)
 }
 
@@ -288,7 +289,7 @@ fn initializer_node_uses_param(
 ) -> bool {
     if matches!(node.kind(), "identifier" | "identifier_dollar_escaped")
         && node.utf8_text(source.as_bytes()).ok() == Some(name)
-        && node.parent().is_none_or(|parent| {
+        && tree_walk::parent(node).is_none_or(|parent| {
             !field_contains_node(parent, "name", node)
                 && !field_contains_node(parent, "property", node)
         })
