@@ -678,3 +678,30 @@ fn write(fixture: &TempDir, path: &str, source: &str) -> Result<(), std::io::Err
     }
     fs::write(path, source)
 }
+
+#[test]
+fn a_check_parses_each_file_once() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempfile::tempdir()?;
+    write(&fixture, "pubspec.yaml", "name: app\n")?;
+    write(
+        &fixture,
+        "lib/main.dart",
+        "import 'package:flutter/widgets.dart';\n\nclass App extends StatelessWidget {\n  \
+         Widget build(BuildContext context) => const Text('app');\n}\n\nvoid main() {}\n",
+    )?;
+    let root = fixture.path().to_str().ok_or("fixture path")?;
+    let matches = command().try_get_matches_from(["dart-decimate", "check", root])?;
+    let request = request_from_matches(&matches)?;
+    let project = scan_project_with_options(&request.root, &request.scan_options)?;
+    let parses = crate::dart_parser::track_parse_count(&project.root.join("lib/main.dart"));
+
+    let results = analyze_project(&project, &request)?;
+
+    assert_eq!(
+        parses.count(),
+        1,
+        "health, security and widgets share one tree"
+    );
+    assert!(results.health.is_some() && results.security.is_some() && results.widgets.is_some());
+    Ok(())
+}
