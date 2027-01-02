@@ -6,6 +6,7 @@ use tree_sitter::Node;
 
 use crate::generated::is_generated_dart_path;
 use crate::graph::normalize_against;
+use crate::widgets::WidgetFileFacts;
 use crate::{Location, ScannedProject};
 
 mod coverage;
@@ -67,7 +68,28 @@ pub fn analyze_health(
     project: &ScannedProject,
     options: &HealthOptions,
 ) -> Result<HealthReport, HealthError> {
-    let (functions, analyzed_files) = collect_project_functions(project)?;
+    let files = read_health_files(project)?;
+    health_report_from_files(
+        project,
+        options,
+        files.functions,
+        files.analyzed_files,
+        &files.widget_facts.iter().collect::<Vec<_>>(),
+    )
+}
+
+/// The project-wide part of the health analysis, from the functions of each file and the facts of
+/// each widget file.
+fn health_report_from_files(
+    project: &ScannedProject,
+    options: &HealthOptions,
+    mut functions: Vec<FunctionMetrics>,
+    analyzed_files: usize,
+    widget_facts: &[&WidgetFileFacts],
+) -> Result<HealthReport, HealthError> {
+    let flutter_classes =
+        crate::widgets::flutter_framework_classes_from_facts(project, widget_facts);
+    classify_flutter_build_methods(&mut functions, &flutter_classes);
     let mut threshold_context = ThresholdContext::new(&project.root, options);
     let coverage = load_coverage(project, options)?;
     let runtime_coverage = load_runtime_coverage(project, options, &functions)?;
@@ -143,9 +165,13 @@ pub fn analyze_health(
     })
 }
 
-fn collect_project_functions(
-    project: &ScannedProject,
-) -> Result<(Vec<FunctionMetrics>, usize), HealthError> {
+struct HealthFiles {
+    functions: Vec<FunctionMetrics>,
+    analyzed_files: usize,
+    widget_facts: Vec<WidgetFileFacts>,
+}
+
+fn read_health_files(project: &ScannedProject) -> Result<HealthFiles, HealthError> {
     let mut functions = Vec::new();
     let mut widget_facts = Vec::new();
     let mut widget_paths = crate::widgets::widget_analysis_paths(project, None)
@@ -173,7 +199,7 @@ fn collect_project_functions(
                 false,
             ));
         }
-        collect_functions(root, parsed.source(), &path, &mut functions);
+        functions.extend(file_functions(&path, root, parsed.source()));
     }
     for path in widget_paths {
         let source = fs::read_to_string(&path).map_err(|source| HealthError::ReadFile {
@@ -189,13 +215,12 @@ fn collect_project_functions(
             false,
         ));
     }
-    let flutter_classes = crate::widgets::flutter_framework_classes_from_facts(
-        project,
-        &widget_facts.iter().collect::<Vec<_>>(),
-    );
-    classify_flutter_build_methods(&mut functions, &flutter_classes);
 
-    Ok((functions, analyzed_files))
+    Ok(HealthFiles {
+        functions,
+        analyzed_files,
+        widget_facts,
+    })
 }
 
 fn health_parse_error(error: crate::dart_parser::DartParseError) -> HealthError {
@@ -295,6 +320,13 @@ fn max_crap_score(findings: &[CrapFinding]) -> usize {
         .map(|finding| finding.crap_score)
         .max()
         .unwrap_or(0)
+}
+
+/// The functions of one file, in the order the source names them.
+fn file_functions(path: &Path, root: Node<'_>, source: &str) -> Vec<FunctionMetrics> {
+    let mut functions = Vec::new();
+    collect_functions(root, source, path, &mut functions);
+    functions
 }
 
 fn collect_functions(
