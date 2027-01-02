@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tree_sitter::Node;
 
-use crate::Location;
+use crate::{Location, tree_walk};
 
 use super::{state_widget_class, widget_kind};
 
@@ -400,8 +400,7 @@ fn contains_identifier(node: Node<'_>, source: &str, name: &str, root: bool) -> 
 
 fn is_set_state_arguments(node: Node<'_>, source: &str) -> bool {
     node.kind() == "arguments"
-        && node
-            .parent()
+        && tree_walk::parent(node)
             .and_then(|call| field_text(call, "function", source))
             .is_some_and(|function| matches!(function.as_str(), "setState" | "this.setState"))
 }

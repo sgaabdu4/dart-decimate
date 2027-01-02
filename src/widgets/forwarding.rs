@@ -1,4 +1,4 @@
-use crate::tree_walk::visit_named;
+use crate::tree_walk::{self, visit_named};
 use std::collections::{BTreeMap, BTreeSet};
 
 use tree_sitter::Node;
@@ -132,7 +132,7 @@ fn declaration_constructor_signature(declaration: Node<'_>) -> Option<Node<'_>> 
 fn constructor_scan_root<'tree>(signature: Node<'tree>, fallback: Node<'tree>) -> Node<'tree> {
     let mut root = fallback;
     let mut current = signature;
-    while let Some(parent) = current.parent() {
+    while let Some(parent) = tree_walk::parent(current) {
         if matches!(parent.kind(), "class_body" | "class_declaration") {
             break;
         }
@@ -235,7 +235,7 @@ fn direct_formal_parameters(parameters: Node<'_>) -> Vec<Node<'_>> {
 }
 
 fn is_named_parameter(param: Node<'_>, source: &str) -> bool {
-    let Some(parent) = param.parent() else {
+    let Some(parent) = tree_walk::parent(param) else {
         return false;
     };
     parent.kind() == "optional_formal_parameters"

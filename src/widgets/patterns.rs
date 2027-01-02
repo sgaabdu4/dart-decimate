@@ -1,4 +1,4 @@
-use crate::tree_walk::visit_named;
+use crate::tree_walk::{self, visit_named};
 use std::collections::BTreeSet;
 
 use tree_sitter::Node;
@@ -141,12 +141,12 @@ fn helper_name(declaration: Node<'_>, signature: Node<'_>, source: &str) -> Opti
 }
 
 fn owner_class_like_name(node: Node<'_>, source: &str) -> Option<String> {
-    let mut parent = node.parent();
+    let mut parent = tree_walk::parent(node);
     while let Some(ancestor) = parent {
         if matches!(ancestor.kind(), "class_declaration" | "mixin_declaration") {
             return field_text(ancestor, "name", source);
         }
-        parent = ancestor.parent();
+        parent = tree_walk::parent(ancestor);
     }
     None
 }
@@ -201,7 +201,7 @@ fn parameter_list(node: Node<'_>) -> Option<Node<'_>> {
 }
 
 fn is_named_parameter(param: Node<'_>, source: &str) -> bool {
-    let Some(parent) = param.parent() else {
+    let Some(parent) = tree_walk::parent(param) else {
         return false;
     };
     parent.kind() == "optional_formal_parameters"
@@ -264,7 +264,7 @@ pub(super) fn remove_roots_shadowed_by_enclosing_callable(
     let owner = (body.kind() == "class_body")
         .then(|| outermost_callable_before_body(body, site))
         .flatten();
-    let mut parent = site.parent();
+    let mut parent = tree_walk::parent(site);
     while let Some(ancestor) = parent {
         if same_node(ancestor, body) {
             return;
@@ -277,7 +277,7 @@ pub(super) fn remove_roots_shadowed_by_enclosing_callable(
             }
             roots.remove(&name);
         }
-        parent = ancestor.parent();
+        parent = tree_walk::parent(ancestor);
     }
 }
 
@@ -311,7 +311,7 @@ fn outermost_callable_before_body<'tree>(
     site: Node<'tree>,
 ) -> Option<Node<'tree>> {
     let mut owner = None;
-    let mut parent = site.parent();
+    let mut parent = tree_walk::parent(site);
     while let Some(ancestor) = parent {
         if same_node(ancestor, body) {
             return owner;
@@ -319,7 +319,7 @@ fn outermost_callable_before_body<'tree>(
         if is_callable_node(ancestor.kind()) {
             owner = Some(ancestor);
         }
-        parent = ancestor.parent();
+        parent = tree_walk::parent(ancestor);
     }
     owner
 }
@@ -336,14 +336,14 @@ pub(super) fn root_aliases_at(
         .collect::<BTreeSet<_>>();
     let mut steps = Vec::new();
     let mut path_child = site;
-    let mut parent = site.parent();
+    let mut parent = tree_walk::parent(site);
     while let Some(scope) = parent {
         steps.push((scope, path_child));
         if same_node(scope, body) {
             break;
         }
         path_child = scope;
-        parent = scope.parent();
+        parent = tree_walk::parent(scope);
     }
     let owner = (body.kind() == "class_body")
         .then(|| outermost_callable_before_body(body, site))
@@ -706,7 +706,7 @@ fn local_alias_for_root(node: Node<'_>, roots: &BTreeSet<String>, source: &str) 
 }
 
 fn object_pattern_matches_roots(pattern: Node<'_>, roots: &BTreeSet<String>, source: &str) -> bool {
-    let mut parent = pattern.parent();
+    let mut parent = tree_walk::parent(pattern);
     while let Some(ancestor) = parent {
         match ancestor.kind() {
             "pattern_assignment" | "pattern_variable_declaration" => {
@@ -721,7 +721,7 @@ fn object_pattern_matches_roots(pattern: Node<'_>, roots: &BTreeSet<String>, sou
             "class_body" | "class_declaration" => return false,
             _ => {}
         }
-        parent = ancestor.parent();
+        parent = tree_walk::parent(ancestor);
     }
     false
 }
@@ -752,7 +752,7 @@ fn pattern_variable_expression_for_pattern(
 
 fn top_pattern_in_owner<'tree>(pattern: Node<'tree>, owner: Node<'tree>) -> Node<'tree> {
     let mut top = pattern;
-    let mut parent = pattern.parent();
+    let mut parent = tree_walk::parent(pattern);
     while let Some(ancestor) = parent {
         if same_node(ancestor, owner) {
             break;
@@ -760,7 +760,7 @@ fn top_pattern_in_owner<'tree>(pattern: Node<'tree>, owner: Node<'tree>) -> Node
         if is_pattern_node(ancestor) {
             top = ancestor;
         }
-        parent = ancestor.parent();
+        parent = tree_walk::parent(ancestor);
     }
     top
 }
@@ -808,7 +808,7 @@ fn nested_expression_for_pattern(
     }
     let mut path = Vec::new();
     let mut child = pattern;
-    let mut parent = pattern.parent();
+    let mut parent = tree_walk::parent(pattern);
     while let Some(container) = parent {
         if is_pattern_node(container) {
             path.push((container, child));
@@ -819,7 +819,7 @@ fn nested_expression_for_pattern(
         } else {
             child = container;
         }
-        parent = container.parent();
+        parent = tree_walk::parent(container);
     }
     if path
         .last()
@@ -1440,14 +1440,14 @@ fn import_alias_exists(root: Node<'_>, alias: &str, source: &str) -> bool {
 fn lexical_local_binding_before(body: Node<'_>, site: Node<'_>, name: &str, source: &str) -> bool {
     let mut steps = Vec::new();
     let mut path_child = site;
-    let mut parent = site.parent();
+    let mut parent = tree_walk::parent(site);
     while let Some(scope) = parent {
         steps.push((scope, path_child));
         if same_node(scope, body) {
             break;
         }
         path_child = scope;
-        parent = scope.parent();
+        parent = tree_walk::parent(scope);
     }
     steps
         .into_iter()
@@ -1458,14 +1458,14 @@ fn lexical_local_binding_before(body: Node<'_>, site: Node<'_>, name: &str, sour
 fn lexical_header_binding_before(body: Node<'_>, site: Node<'_>, name: &str, source: &str) -> bool {
     let mut steps = Vec::new();
     let mut path_child = site;
-    let mut parent = site.parent();
+    let mut parent = tree_walk::parent(site);
     while let Some(scope) = parent {
         steps.push((scope, path_child));
         if same_node(scope, body) {
             break;
         }
         path_child = scope;
-        parent = scope.parent();
+        parent = tree_walk::parent(scope);
     }
     steps.into_iter().rev().any(|(scope, child)| {
         scoped_header_binding_exists(scope, child, site.start_byte(), name, source)
@@ -1478,7 +1478,7 @@ fn enclosing_callable_parameter_binds_name(
     name: &str,
     source: &str,
 ) -> bool {
-    let mut parent = site.parent();
+    let mut parent = tree_walk::parent(site);
     while let Some(ancestor) = parent {
         if same_node(ancestor, body) {
             return false;
@@ -1486,7 +1486,7 @@ fn enclosing_callable_parameter_binds_name(
         if callable_direct_parameters_bind_name(ancestor, name, source) {
             return true;
         }
-        parent = ancestor.parent();
+        parent = tree_walk::parent(ancestor);
     }
     false
 }
@@ -1680,12 +1680,12 @@ fn optional_parameters_directly_bind_name(parameters: Node<'_>, name: &str, sour
 }
 
 fn current_lexical_class(node: Node<'_>) -> Option<Node<'_>> {
-    let mut parent = node.parent();
+    let mut parent = tree_walk::parent(node);
     while let Some(ancestor) = parent {
         if ancestor.kind() == "class_declaration" {
             return Some(ancestor);
         }
-        parent = ancestor.parent();
+        parent = tree_walk::parent(ancestor);
     }
     None
 }
@@ -2055,7 +2055,7 @@ fn find_class_like_declaration<'tree>(
 }
 
 fn root_node(mut node: Node<'_>) -> Node<'_> {
-    while let Some(parent) = node.parent() {
+    while let Some(parent) = tree_walk::parent(node) {
         node = parent;
     }
     node
