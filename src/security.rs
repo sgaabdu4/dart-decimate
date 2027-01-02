@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::dart_parser::parse_dart_source_lossy;
+use crate::dart_parser::ParsedDart;
+use crate::file_pass::{Readers, read_files};
 use crate::graph::normalize_against;
 use crate::{
     DartCombinatorKind, DartImport, DeadCodeReport, DependencyKind, Location, ScannedProject,
@@ -16,7 +15,8 @@ mod catalogue;
 mod detect;
 use catalogue::MatcherCatalogue;
 pub use catalogue::SecurityDefaultSeverity;
-use detect::{detect_in_source, is_ignored_path};
+use detect::detect_in_source;
+pub(crate) use detect::is_ignored_path;
 
 /// Security candidate detector options.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,7 +257,7 @@ struct DetectedSecurityCandidate {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct DetectionResult {
+pub(crate) struct DetectionResult {
     candidates: Vec<DetectedSecurityCandidate>,
     blind_spots: Vec<SecurityBlindSpot>,
 }
@@ -287,37 +287,53 @@ pub fn analyze_security(
     options: &SecurityOptions,
     dead_code: Option<&DeadCodeReport>,
 ) -> Result<SecurityReport, SecurityError> {
-    let catalogue = MatcherCatalogue::parse()?;
-    let library_imports = library_import_contexts(project);
+    let scan = SecurityScan::new(project)?;
+    let readers = Readers {
+        security: Some(&scan),
+        ..Readers::default()
+    };
+    scan.report(options, dead_code, read_files(project, &readers).security)
+}
 
-    let detected_files = project
-        .files
-        .par_iter()
-        .filter_map(|file| {
-            let path = normalize_against(&project.root, &file.path);
-            if !path.starts_with(&project.root) || is_ignored_path(&path) {
-                return None;
-            }
-            let inherited_imports = library_imports.get(&path);
-            let detected = fs::read_to_string(&path)
-                .map(|source| {
-                    let parsed = parse_dart_source_lossy(&path, &source).ok();
-                    detect_in_source(
-                        &path,
-                        &source,
-                        parsed.as_ref(),
-                        &catalogue,
-                        inherited_imports,
-                    )
-                })
-                .map_err(|source| SecurityError::ReadFile {
-                    path: path.clone(),
-                    source,
-                });
-            Some((path, detected))
+/// What the security scan needs to read each file of a project.
+pub(crate) struct SecurityScan {
+    catalogue: MatcherCatalogue,
+    library_imports: BTreeMap<PathBuf, LibraryImportContext>,
+}
+
+impl SecurityScan {
+    /// # Errors
+    ///
+    /// Returns [`SecurityError`] if the embedded matcher catalogue is invalid.
+    pub(crate) fn new(project: &ScannedProject) -> Result<Self, SecurityError> {
+        Ok(Self {
+            catalogue: MatcherCatalogue::parse()?,
+            library_imports: library_import_contexts(project),
         })
-        .collect::<Vec<_>>();
-    security_report_from_files(options, dead_code, &catalogue, detected_files)
+    }
+
+    /// `parsed` is the lossy parse of `source`, when there is one.
+    pub(crate) fn detect(
+        &self,
+        path: &Path,
+        source: &str,
+        parsed: Option<&ParsedDart<'_>>,
+    ) -> DetectionResult {
+        let inherited_imports = self.library_imports.get(path);
+        detect_in_source(path, source, parsed, &self.catalogue, inherited_imports)
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SecurityError`] for the first file by path that could not be read.
+    pub(crate) fn report(
+        &self,
+        options: &SecurityOptions,
+        dead_code: Option<&DeadCodeReport>,
+        reads: Vec<(PathBuf, Result<DetectionResult, SecurityError>)>,
+    ) -> Result<SecurityReport, SecurityError> {
+        security_report_from_files(options, dead_code, &self.catalogue, reads)
+    }
 }
 
 /// The project-wide part of the security scan, from what was detected in each file.

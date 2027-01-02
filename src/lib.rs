@@ -21,6 +21,7 @@ pub mod dupes;
 pub mod explain;
 pub mod extract;
 pub mod feature_flags;
+mod file_pass;
 pub(crate) mod finding_identity;
 pub mod fix;
 pub mod flutter_style;
