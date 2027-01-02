@@ -152,27 +152,29 @@ pub fn analyze_widgets(
     project: &ScannedProject,
     dead_code: Option<&DeadCodeReport>,
 ) -> Result<WidgetReport, WidgetAnalysisError> {
-    let paths = widget_analysis_paths(project, dead_code);
-    let mut file_facts = paths
+    let file_facts = widget_analysis_paths(project, dead_code)
         .par_iter()
         .map(|path| analyze_file(path))
         .collect::<Result<Vec<_>, _>>()?;
-    let resolver = DeclarationResolver::new(
+    Ok(widget_report_from_facts(
         project,
-        file_facts.iter().flat_map(|file| {
-            file.reachability.class_names.iter().map(|name| ClassKey {
-                path: file.reachability.path.clone(),
-                name: name.clone(),
-            })
-        }),
-    );
+        &file_facts.iter().collect::<Vec<_>>(),
+    ))
+}
+
+/// The project-wide part of the widget analysis, from the facts of each analyzed file.
+fn widget_report_from_facts(
+    project: &ScannedProject,
+    file_facts: &[&WidgetFileFacts],
+) -> WidgetReport {
+    let resolver = declaration_resolver(project, file_facts);
     let mut findings = merge_file_widget_findings(
         file_facts
-            .iter_mut()
-            .map(|file| std::mem::take(&mut file.findings))
+            .iter()
+            .map(|file| file.findings.clone())
             .collect(),
     );
-    let inherited_uses = inherited_param_uses_across_files(&file_facts, &resolver);
+    let inherited_uses = inherited_param_uses_across_files(file_facts, &resolver);
     findings.unused_params.retain(|finding| {
         !inherited_uses.contains(&(
             finding.path.clone(),
@@ -181,23 +183,31 @@ pub fn analyze_widgets(
         ))
     });
     sort_file_widget_findings(&mut findings);
-    let unrendered_widgets = unrendered_widgets(project, &file_facts, &resolver);
+    let unrendered_widgets = unrendered_widgets(project, file_facts, &resolver);
 
-    Ok(WidgetReport {
-        analyzed_files: paths.len(),
+    WidgetReport {
+        analyzed_files: file_facts.len(),
         unused_params: findings.unused_params,
         private_widget_classes: findings.private_widget_classes,
         top_level_functions: findings.top_level_functions,
         unrendered_widgets,
         missing_context_mounted_after_await: findings.missing_context_mounted_after_await,
-    })
+    }
 }
 
 pub(crate) fn flutter_framework_classes_from_facts(
     project: &ScannedProject,
-    file_facts: &[WidgetFileFacts],
+    file_facts: &[&WidgetFileFacts],
 ) -> BTreeSet<(PathBuf, String)> {
-    let resolver = DeclarationResolver::new(
+    let resolver = declaration_resolver(project, file_facts);
+    inheritance::flutter_framework_classes_across_files(file_facts, &resolver)
+}
+
+fn declaration_resolver(
+    project: &ScannedProject,
+    file_facts: &[&WidgetFileFacts],
+) -> DeclarationResolver {
+    DeclarationResolver::new(
         project,
         file_facts.iter().flat_map(|file| {
             file.reachability.class_names.iter().map(|name| ClassKey {
@@ -205,15 +215,25 @@ pub(crate) fn flutter_framework_classes_from_facts(
                 name: name.clone(),
             })
         }),
-    );
-    inheritance::flutter_framework_classes_across_files(file_facts, &resolver)
+    )
 }
 
-pub(crate) fn inheritance_file_facts(path: &Path, root: Node<'_>, source: &str) -> WidgetFileFacts {
+/// What the project-wide widget and health rules read from one file. The findings of the file
+/// itself are left empty when `with_findings` is false, for a reader that wants the classes only.
+pub(crate) fn widget_file_facts(
+    path: &Path,
+    root: Node<'_>,
+    source: &str,
+    with_findings: bool,
+) -> WidgetFileFacts {
     let mut classes = Vec::new();
     collect_class_declarations(root, &mut classes);
     WidgetFileFacts {
-        findings: FileWidgetFindings::default(),
+        findings: if with_findings {
+            findings_for_classes(path, root, &classes, source)
+        } else {
+            FileWidgetFindings::default()
+        },
         classes: inheritance::class_facts(path, &classes, source),
         reachability: unrendered::reachability_facts(path, root, &classes, source),
     }
@@ -340,15 +360,12 @@ fn analyze_file(path: &Path) -> Result<WidgetFileFacts, WidgetAnalysisError> {
         source,
     })?;
     let parsed = parse_tree(path, &source)?;
-    let root = parsed.tree().root_node();
-    let mut classes = Vec::new();
-    collect_class_declarations(root, &mut classes);
-
-    Ok(WidgetFileFacts {
-        findings: findings_for_classes(path, root, &classes, parsed.source()),
-        classes: inheritance::class_facts(path, &classes, parsed.source()),
-        reachability: unrendered::reachability_facts(path, root, &classes, parsed.source()),
-    })
+    Ok(widget_file_facts(
+        path,
+        parsed.tree().root_node(),
+        parsed.source(),
+        true,
+    ))
 }
 
 fn parse_tree<'source>(

@@ -166,10 +166,11 @@ fn collect_project_functions(
             .map_err(health_parse_error)?;
         let root = parsed.tree().root_node();
         if widget_paths.remove(&path) {
-            widget_facts.push(crate::widgets::inheritance_file_facts(
+            widget_facts.push(crate::widgets::widget_file_facts(
                 &path,
                 root,
                 parsed.source(),
+                false,
             ));
         }
         collect_functions(root, parsed.source(), &path, &mut functions);
@@ -181,14 +182,17 @@ fn collect_project_functions(
         })?;
         let parsed = crate::dart_parser::parse_dart_source_lossy(&path, &source)
             .map_err(health_parse_error)?;
-        widget_facts.push(crate::widgets::inheritance_file_facts(
+        widget_facts.push(crate::widgets::widget_file_facts(
             &path,
             parsed.tree().root_node(),
             parsed.source(),
+            false,
         ));
     }
-    let flutter_classes =
-        crate::widgets::flutter_framework_classes_from_facts(project, &widget_facts);
+    let flutter_classes = crate::widgets::flutter_framework_classes_from_facts(
+        project,
+        &widget_facts.iter().collect::<Vec<_>>(),
+    );
     classify_flutter_build_methods(&mut functions, &flutter_classes);
 
     Ok((functions, analyzed_files))

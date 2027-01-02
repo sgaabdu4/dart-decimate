@@ -46,7 +46,7 @@ struct TypedField {
 
 pub(super) fn unrendered_widgets(
     project: &ScannedProject,
-    files: &[WidgetFileFacts],
+    files: &[&WidgetFileFacts],
     resolver: &DeclarationResolver,
 ) -> Vec<UnrenderedWidgetClass> {
     let files = files
