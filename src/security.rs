@@ -6,6 +6,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::dart_parser::parse_dart_source_lossy;
 use crate::graph::normalize_against;
 use crate::{
     DartCombinatorKind, DartImport, DeadCodeReport, DependencyKind, Location, ScannedProject,
@@ -287,12 +288,9 @@ pub fn analyze_security(
     dead_code: Option<&DeadCodeReport>,
 ) -> Result<SecurityReport, SecurityError> {
     let catalogue = MatcherCatalogue::parse()?;
-    let mut groups = BTreeMap::<(SecurityCategory, String), CandidateGroup>::new();
-    let mut blind_spots = Vec::new();
-    let reachability = dead_code.map(SecurityReachabilityContext::from);
     let library_imports = library_import_contexts(project);
 
-    let mut detected_files = project
+    let detected_files = project
         .files
         .par_iter()
         .filter_map(|file| {
@@ -302,7 +300,16 @@ pub fn analyze_security(
             }
             let inherited_imports = library_imports.get(&path);
             let detected = fs::read_to_string(&path)
-                .map(|source| detect_in_source(&path, &source, &catalogue, inherited_imports))
+                .map(|source| {
+                    let parsed = parse_dart_source_lossy(&path, &source).ok();
+                    detect_in_source(
+                        &path,
+                        &source,
+                        parsed.as_ref(),
+                        &catalogue,
+                        inherited_imports,
+                    )
+                })
                 .map_err(|source| SecurityError::ReadFile {
                     path: path.clone(),
                     source,
@@ -310,6 +317,19 @@ pub fn analyze_security(
             Some((path, detected))
         })
         .collect::<Vec<_>>();
+    security_report_from_files(options, dead_code, &catalogue, detected_files)
+}
+
+/// The project-wide part of the security scan, from what was detected in each file.
+fn security_report_from_files(
+    options: &SecurityOptions,
+    dead_code: Option<&DeadCodeReport>,
+    catalogue: &MatcherCatalogue,
+    mut detected_files: Vec<(PathBuf, Result<DetectionResult, SecurityError>)>,
+) -> Result<SecurityReport, SecurityError> {
+    let mut groups = BTreeMap::<(SecurityCategory, String), CandidateGroup>::new();
+    let mut blind_spots = Vec::new();
+    let reachability = dead_code.map(SecurityReachabilityContext::from);
     detected_files.sort_by(|left, right| left.0.cmp(&right.0));
     let analyzed_files = detected_files.len();
 
@@ -376,7 +396,7 @@ pub fn analyze_security(
     }
     deduplicate_blind_spots(&mut blind_spots);
     let attack_surface = if options.surface {
-        attack_surface_for(&candidates, &catalogue)
+        attack_surface_for(&candidates, catalogue)
     } else {
         Vec::new()
     };
