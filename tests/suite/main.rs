@@ -79,6 +79,7 @@ mod cli_unused_more_members;
 mod cli_unused_public_members;
 mod cli_unused_type;
 mod cli_unused_widget_param;
+mod cli_unused_widget_param_usage;
 mod cli_watch;
 mod cli_widget_lifecycle;
 mod cli_widget_top_level_function_boundary;
